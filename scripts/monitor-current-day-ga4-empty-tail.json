@@ -1,5 +1,5 @@
 {
-  "expectedCommit": "adc25856f0d0e5b9f6c088f68b599a1dbf38d2d9",
+  "expectedCommit": "c35f42f93b91f2a8d88ea2b8dc93a3cc07d10620",
   "files": [
     {
       "path": "client/src/components/AddRevenueWizardModal.tsx",
@@ -49,7 +49,7 @@
     {
       "path": "client/src/pages/ga4-metrics.tsx",
       "before": "88c671da80aee74bb37aeec5cec11a4280c1240bf4bb14dd644b691f37ada83f",
-      "after": "5575d43740c4e509b56e0867085cd654730621c318c8a312ac0565f9eb854fa4"
+      "after": "1bfcc019b4ae1d940ea98acec666df94500ad09b40f6acf7309a7347e5d53c63"
     },
     {
       "path": "client/src/pages/reports.tsx",
@@ -104,7 +104,7 @@
     {
       "path": "server/routes-oauth.ts",
       "before": "0e143baad7f24581a5fd9e6136f683bf558aae37a5dd0d6d6ef047ed6d6c520e",
-      "after": "c6545c69f2bac40319dd613f3afede436f220ffac6adbee33e44613c4fea8dfb"
+      "after": "eb6b752fb5945aebed84b7408d06a674d0034ef14eae348613727b7f67ac4bdd"
     },
     {
       "path": "server/scheduler.ts",

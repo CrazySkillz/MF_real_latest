@@ -363,11 +363,11 @@ const buildInsightsItems = (payload: any) => {
     const prior = sevenDayComparisonReady ? rollups.prior7 : rollups.prior3;
     const suffix = sevenDayComparisonReady ? "week-over-week" : "(3-day comparison)";
     const delta = (key: string) => prior[key] > 0 ? ((current[key] - prior[key]) / prior[key]) * 100 : 0;
-    if (prior.cr > 0 && delta("cr") <= (sevenDayComparisonReady ? -15 : -25)) {
+    if (current.sessions > 0 && prior.sessions > 0 && prior.cr > 0 && delta("cr") <= (sevenDayComparisonReady ? -15 : -25)) {
       trend(sevenDayComparisonReady ? "high" : "medium", `Conversion rate dropped ${Math.abs(delta("cr")).toFixed(1)}% ${suffix}`,
         `Last ${days}d ${Number(current.cr).toFixed(2)}% vs prior ${days}d ${Number(prior.cr).toFixed(2)}%.`);
     }
-    if (prior.pvps > 0 && delta("pvps") <= (sevenDayComparisonReady ? -20 : -30)) {
+    if (current.sessions > 0 && prior.sessions > 0 && prior.pvps > 0 && delta("pvps") <= (sevenDayComparisonReady ? -20 : -30)) {
       trend(sevenDayComparisonReady ? "medium" : "info", `Engagement depth decreased ${Math.abs(delta("pvps")).toFixed(1)}% ${suffix}`,
         `Pageviews/session last ${days}d ${Number(current.pvps).toFixed(2)} vs prior ${days}d ${Number(prior.pvps).toFixed(2)}.`);
     }

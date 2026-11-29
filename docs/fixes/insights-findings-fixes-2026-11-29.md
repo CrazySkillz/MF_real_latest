@@ -34,6 +34,12 @@ to explain a change measured over seven days.
   request, storage method, query filter, aggregation or refresh path changes.
 - `server/ga4-insights-findings-evidence.test.ts`: executes the actual route
   handler and actual UI eligibility sections, including their contract join.
+- `server/ga4-scheduled-report-pdf.ts`: two matching denominator guards in
+  the report copy of the same recommendation rule, covering both periods.
+  Broader CI exposed this shared-consumer mismatch. The existing
+  `server/v1-batch7-report-artifacts.test.ts` now also checks empty current
+  and prior periods, positive-session zero rates, and actual PDF text.
+  No report schedule, delivery, numerical total or stored artifact is changed.
 - `GA4/INSIGHTS.md`, `GA4/INSIGHTS_PRODUCTION_READINESS.md`, the preceding
   audit record and this record document the bounded result.
 
@@ -66,6 +72,11 @@ legitimate zero-rate declines; absent native rates; metadata round-trip;
 wrong property/currency/date and missing metadata; denied access; provider
 failure; and preserved debug/non-Insights responses. Existing Insights and
 full-history Trends regression tests also pass.
+
+Saved-response rendering passed all 313 Trends views with unchanged financial
+and summary values, and exactly five eligible findings (4 high, 1 low). An
+initial full CI run caught the report-rule mismatch described above; the
+release is blocked until the corrected shared-consumer test and full CI pass.
 
 Release gates additionally require saved-response browser replay, exact
 revision CI, authenticated live card/count checks, unchanged saved-data

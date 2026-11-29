@@ -121,6 +121,10 @@ describe("V1-085 scheduled findings and current browser trend rules", () => {
   });
   it.each([
     ["six-day decline", rowsFor(6, date => row(date, 0, 0, 0))],
+    ["fourteen-day empty current window", rowsFor(14, date => row(date, 0, 0, 0))],
+    ["six-day empty prior window", rowsFor(6, date => row(date), date => row(date, 0, 0, 0))],
+    ["fourteen-day empty prior window", rowsFor(14, date => row(date), date => row(date, 0, 0, 0))],
+    ["positive-session zero rates", rowsFor(14, date => row(date, 100, 0, 0, 0))],
     ["fourteen-day rate decline", rowsFor(14, date => row(date, 200, 10, 100))],
     ["seven-day volume decline", rowsFor(14, date => row(date, 40, 4, 30))],
     ["three-day rate/depth decline", rowsFor(6, date => row(date, 100, 5, 100, 100))],
@@ -134,10 +138,11 @@ describe("V1-085 scheduled findings and current browser trend rules", () => {
     expect(payload.insightsItems.filter((item: any) => item.category === "trends").map((item: any) => item.title).sort()).toEqual(clientTrendTitles(rows as any[]));
     expect(payload.insightsItems.some((item: any) => /stable|No major anomalies/i.test(`${item.title} ${item.description}`))).toBe(false);
   });
-  it("renders both reproduced declines into actual PDF bytes", async () => {
+  it("withholds undefined rates and retains legitimate declines in actual PDF bytes", async () => {
     setFixture(rowsFor(6, date => row(date, 0, 0, 0)));
     await render("retained-insights-six-days");
-    expect(boxes.some(b => b.text.includes("Conversion rate dropped"))).toBe(true);
+    expect(boxes.some(b => b.text.includes("Conversion rate dropped") || b.text.includes("Engagement depth decreased"))).toBe(false);
+    expect(boxes.some(b => b.text.includes("Sessions dropped 100.0%"))).toBe(true);
     setFixture(rowsFor(14, date => row(date, 200, 10, 100)));
     await render("retained-insights-rate");
     expect(boxes.some(b => b.text.includes("Conversion rate dropped 50.0%"))).toBe(true);

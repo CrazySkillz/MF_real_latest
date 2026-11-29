@@ -61,6 +61,39 @@ beforeEach(() => {
 
 afterEach(() => vi.useRealTimers());
 
+it.each(["ads", "custom"])("refuses a %s conversion-rate chart when exact saved period metadata is missing", async reportType => {
+  await expect(buildGA4ScheduledPdfAttachment({ report: { id: "missing-rate", campaignId: "campaign-1", reportType,
+    configuration: JSON.stringify({ adComparisonMetric: "conversionRate", sections: { ads: true }, subsections: { ads: { topCampaigns: true } } }) },
+    reportName: "Missing rate", windowStart: "2026-09-01", windowEnd: "2026-09-15", campaignName: "Campaign" }))
+    .rejects.toThrow("GA4 session conversion rate is unavailable for this report window");
+  expect(ga4ServiceMock.getAcquisitionBreakdown).not.toHaveBeenCalled();
+});
+
+it.each(["ads", "custom"])("uses unrounded revenues for highest/lowest cards in the %s PDF", async reportType => {
+  const campaign = await storageMock.getCampaign();
+  campaign.ga4CampaignFilter = JSON.stringify(["campaign-a", "campaign-b"]);
+  const snapshot = await storageMock.getGA4OverviewSnapshot();
+  snapshot.campaignBreakdown.rows = [
+    { campaign: "campaign-a", sessions: 5, users: 2, conversions: 0, revenue: 1.002, sessionKeyEventRate: 0 },
+    { campaign: "campaign-b", sessions: 5, users: 2, conversions: 0, revenue: 1.001, sessionKeyEventRate: 0 },
+  ];
+  snapshot.campaignBreakdown.totals.revenue = 2;
+  storageMock.getRevenueSources.mockResolvedValue([]);
+  storageMock.getRevenueBreakdownBySource.mockResolvedValue([]);
+  const financial = await storageMock.getLatestFinancialDailySnapshot();
+  financial.metrics.financialDaily.inputs.revenue.value = "2.00";
+  await buildGA4ScheduledPdfAttachment({ report: { id: "exact-rank", campaignId: "campaign-1", reportType,
+    configuration: JSON.stringify({ adComparisonMetric: "revenue", sections: { ads: true }, subsections: { ads: { topCampaigns: true, bestWorst: true } } }) },
+    reportName: "Exact ranking", windowStart: "2026-09-01", windowEnd: "2026-09-15", campaignName: "Campaign" });
+  const highest = pdfText.findIndex(text => text.toLowerCase() === "highest revenue");
+  const lowest = pdfText.findIndex(text => text.toLowerCase() === "lowest revenue");
+  expect(highest).toBeGreaterThan(-1); expect(lowest).toBeGreaterThan(-1);
+  expect(pdfText[highest + 1]).toContain("campaign-a");
+  expect(pdfText[lowest + 1]).toContain("campaign-b");
+  expect(pdfText).not.toContain("campaign-a, campaign-b (tie)");
+  expect(pdfText).toContain("USD 1.00");
+});
+
 it.each(["ads", "custom"].flatMap(reportType => [0, 10].map(sessions => ({ reportType, sessions }))))("matches Overview conversion rate in the scheduled $reportType PDF with $sessions sessions", async ({ reportType, sessions }) => {
   const snapshot = await storageMock.getGA4OverviewSnapshot();
   snapshot.campaignBreakdown.rows[0].sessionKeyEventRate = 0.5;

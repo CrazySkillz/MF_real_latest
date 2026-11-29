@@ -1,5 +1,18 @@
 # GA4 Ad Comparison
 
+## November 29, 2026 correctness checkpoint
+
+- Native Revenue Breakdown reads every row in the saved imported window before aggregation. The saved Overview/comparison route does not apply a display-row limit to raw history. It does not fetch GA4.
+- Conversion Rate uses the verified GA4 session key-event rate for the exact period. Missing period metadata is unavailable, never a zero-percent chart; browser and scheduled PDF charts fail closed too. A verified zero remains zero.
+- Revenue source display reconciles retained breakdown rows with known active source definitions. A removed or inactive source cannot contribute through an older cached breakdown. Unknown definitions retain the existing loading/stale handling.
+- Highest/Lowest Revenue use unrounded native plus exactly mapped imported revenue to choose leaders. Display cents, chart amounts and financial totals keep the existing rounding rules. Equal exact amounts still tie; negative revenue remains comparable.
+
+Focused evidence is in `server/ga4-ad-comparison-readiness-regression.test.ts`,
+`server/ga4-ad-comparison-published-route.test.ts`, and
+`server/ga4-ad-comparison-revenue-breakdown-pdf.test.ts`, alongside the existing
+browser download, units, precision and publication tests. These bounded fixes do
+not certify every provider lifecycle or scheduled email delivery path.
+
 ## Purpose
 
 This file is the short functional overview for the GA4 `Ad Comparison` tab.
@@ -8,10 +21,10 @@ Use `GA4/AD_COMPARISON_PRODUCTION_READINESS.md` for the durable production-readi
 
 Current status:
 
-The current implementation and machine record are `UNVERIFIED`. The Revenue
-Breakdown `TOTAL` row added in `5d6d9f79` has focused local regression,
-TypeScript, build, and fail-closed certification-gate evidence, but that exact
-revision has not yet been validated after deployment.
+The current implementation and machine record are `UNVERIFIED` for full-section
+certification. The November 29 checkpoint above supersedes earlier release-status
+statements. Focused fixes and one verified campaign do not establish complete
+provider-lifecycle or report-delivery coverage.
 
 The retained live tab was historically `CLEAN-CERTIFIED / PRODUCTION_READY`
 only for the Campaign2/property/saved-filter/USD boundary at deployed runtime

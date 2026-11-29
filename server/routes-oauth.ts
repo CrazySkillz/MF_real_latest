@@ -13722,8 +13722,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
           startDate: snapshot.windowStart,
           endDate: snapshot.windowEnd,
           totals: result?.totals,
-          // Overview aggregates these raw rows; truncation here would lose conversion credits.
-          rows: overviewCampaignBreakdown ? (Array.isArray(result?.rows) ? result.rows : []) : (Array.isArray(result?.rows) ? result.rows : []).slice(0, limit),
+          // Both consumers aggregate saved raw rows; truncation would understate campaign totals.
+          rows: Array.isArray(result?.rows) ? result.rows : [],
           revenueWindow: {
             source: 'ga4',
             startDate: snapshot.windowStart,

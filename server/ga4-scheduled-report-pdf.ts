@@ -1028,6 +1028,8 @@ async function buildGA4ReportPayload(report: any) {
   const adComparisonChartRows = roundGA4CampaignRevenueForDisplay(campaignBreakdownAgg.map(row => ({
     ...row, revenue: (unroundedNativeRevenue.get(row.name.toLowerCase()) ?? row.revenue)
       + (campaignBreakdownMatchedExternalRevenue.get(row.name) || 0),
+    rankingRevenue: (unroundedNativeRevenue.get(row.name.toLowerCase()) ?? row.revenue)
+      + (campaignBreakdownMatchedExternalRevenue.get(row.name) || 0),
   })));
   const adComparisonChartRevenue = Number((
     (Array.isArray((nativeCampaignRevenueBreakdown as any)?.rows) ? (nativeCampaignRevenueBreakdown as any).rows : [])
@@ -1631,11 +1633,12 @@ export async function buildGA4ScheduledPdfAttachment(_args: {
     const chartSummaryByCampaign = new Map<string, any>();
     for (const row of payload.adComparisonChartRows) {
       const key = String(row?.name || "").toLocaleLowerCase("en-US");
-      const current = chartSummaryByCampaign.get(key) || { ...row, sessions: 0, users: 0, conversions: 0, revenue: 0 };
+      const current = chartSummaryByCampaign.get(key) || { ...row, sessions: 0, users: 0, conversions: 0, revenue: 0, rankingRevenue: 0 };
       current.sessions += Number(row?.sessions || 0);
       current.users = row.users;
       current.conversions += Number(row?.conversions || 0);
       current.revenue += Number(row?.revenue || 0);
+      current.rankingRevenue += row.rankingRevenue ?? row.revenue;
       chartSummaryByCampaign.set(key, current);
     }
     const chartSummaryRows = Array.from(chartSummaryByCampaign.values()).map((row: any) => ({
@@ -1674,6 +1677,7 @@ export async function buildGA4ScheduledPdfAttachment(_args: {
     }
     if (includeTopCampaigns && sortedByMetric.length > 0) {
       if (selectedMetric === "users" && sortedByMetric.some(row => row.users == null || !Number.isFinite(row.users))) throw new Error("Distinct GA4 Users are unavailable for this report window");
+      if (selectedMetric === "conversionRate" && sortedByMetric.some(row => !Number.isFinite(row.conversionRate))) throw new Error("GA4 session conversion rate is unavailable for this report window");
       const chartData = sortedByMetric.slice(0, 10).map((row: any) => ({ name: String(row?.name || "(not set)"), value: Number(row?.[selectedMetric] || 0) }));
       checkPage(70);
       doc.setFillColor(...COLORS.white); doc.setDrawColor(...COLORS.cardBorder); doc.roundedRect(MX, y, CW, 52, 3, 3, "FD");

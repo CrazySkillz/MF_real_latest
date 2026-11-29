@@ -13815,7 +13815,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         rows: result.rows,
         ...(nativeRevenueWindow ? { revenueWindow: nativeRevenueWindow } : {}),
         ...(validationReadOnly ? { validationReadOnly: true } : {}),
-        ...(debug ? { meta: { ...result.meta, ...(dimensionDiagnostics ? { dimensionDiagnostics } : {}) } } : {}),
+        ...(debug ? { meta: { ...result.meta, ...(dimensionDiagnostics ? { dimensionDiagnostics } : {}) } }
+          : insightsChannelAttribution ? { meta: { propertyId: result.meta?.propertyId, currencyCode: result.meta?.currencyCode } } : {}),
         lastUpdated: new Date().toISOString(),
       });
     } catch (error: any) {

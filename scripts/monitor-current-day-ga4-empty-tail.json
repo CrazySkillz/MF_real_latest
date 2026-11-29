@@ -1,5 +1,5 @@
 {
-  "expectedCommit": "c35f42f93b91f2a8d88ea2b8dc93a3cc07d10620",
+  "expectedCommit": "e522ea24a844bbab145dc1818629c26dc026e998",
   "files": [
     {
       "path": "client/src/components/AddRevenueWizardModal.tsx",
@@ -84,7 +84,7 @@
     {
       "path": "server/ga4-scheduled-report-pdf.ts",
       "before": "53c136ffec1baa6f92c3d5df66abbbfb2f62a6d4a79a78ca7277bd3a941324d9",
-      "after": "56234031e4a8554ee0b26884c32114e042d5f3e81d0f6a4e065aa10f948fd773"
+      "after": "8efd582fddc0bcd1d515dca678a47a07dc47a34c053012dbb06625565f8d59bf"
     },
     {
       "path": "server/ga4-source-verification.ts",

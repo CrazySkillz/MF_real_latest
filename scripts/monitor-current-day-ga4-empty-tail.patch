@@ -10262,3 +10262,168 @@ index b33e8766..c78a9494 100644
              return (
                <Card key={ranking.title} data-testid="comparison-ranking-card">
                  <CardContent className="p-5">
+
+diff --git a/client/src/pages/ga4-ad-comparison.tsx b/client/src/pages/ga4-ad-comparison.tsx
+index c78a9494..b8dee27b 100644
+--- a/client/src/pages/ga4-ad-comparison.tsx
++++ b/client/src/pages/ga4-ad-comparison.tsx
+@@ -21,6 +21,7 @@ interface CampaignAgg {
+   users: number;
+   conversions: number;
+   revenue: number;
++  rankingRevenue?: number;
+   conversionRate: number;
+   revenuePerSession: number;
+ }
+@@ -117,11 +118,12 @@ function GA4AdComparison({
+     const byName = new Map<string, CampaignAgg>();
+     for (const row of chartCampaignRows) {
+       const key = row.name.toLocaleLowerCase("en-US");
+-      const current = byName.get(key) || { ...row, sessions: 0, users: 0, conversions: 0, revenue: 0, revenuePerSession: 0 };
++      const current = byName.get(key) || { ...row, sessions: 0, users: 0, conversions: 0, revenue: 0, rankingRevenue: 0, revenuePerSession: 0 };
+       current.sessions += row.sessions;
+       current.users = row.users;
+       current.conversions += row.conversions;
+       current.revenue += row.revenue;
++      current.rankingRevenue! += row.rankingRevenue ?? row.revenue;
+       byName.set(key, current);
+     }
+     return Array.from(byName.values()).map((row) => ({
+@@ -149,7 +151,7 @@ function GA4AdComparison({
+     return chartRows.slice(0, 10).map(c => ({
+       name: c.name.length > 30 ? c.name.slice(0, 28) + "..." : c.name,
+       fullName: c.name,
+-      value: Number((c as any)[selectedMetric] || 0),
++      value: Number((c as any)[selectedMetric]),
+     }));
+   }, [chartRows, selectedMetric]);
+ 
+@@ -308,7 +310,7 @@ function GA4AdComparison({
+       )}
+       {chartBreakdownLoading && chartSummaryRows.length === 0 ? (
+         <div className="h-80 bg-muted rounded animate-pulse" />
+-      ) : chartBreakdownUnavailable || (selectedMetric === "users" && chartSummaryRows.some(row => !Number.isFinite(row.users))) ? (
++      ) : chartBreakdownUnavailable || (["users", "conversionRate"].includes(selectedMetric) && chartSummaryRows.some(row => !Number.isFinite(row[selectedMetric as "users" | "conversionRate"]))) ? (
+         <Card><CardContent className="p-8 text-center text-destructive">GA4 Overview Campaign Breakdown is unavailable.</CardContent></Card>
+       ) : chartSummaryRows.length === 0 ? (
+         <Card><CardContent className="p-8 text-center text-muted-foreground">No GA4 Overview Campaign Breakdown rows available.</CardContent></Card>
+
+diff --git a/client/src/pages/ga4-metrics.tsx b/client/src/pages/ga4-metrics.tsx
+index f3938aec..d9bc590b 100644
+--- a/client/src/pages/ga4-metrics.tsx
++++ b/client/src/pages/ga4-metrics.tsx
+@@ -2799,7 +2799,8 @@ export default function GA4Metrics() {
+     for (const d of defs) if (d) defsMap.set(String(d.id), d);
+     const breakdownSources = Array.isArray((revenueBreakdownResp as any)?.sources) ? (revenueBreakdownResp as any).sources : [];
+     if (breakdownSources.length > 0) {
+-      const rows = breakdownSources.map((s: any) => {
++      const rows = breakdownSources.filter((s: any) => revenueSourcesResp === undefined ||
++        (defsMap.has(String(s.sourceId)) && defsMap.get(String(s.sourceId))?.isActive !== false)).map((s: any) => {
+         const definition = defsMap.get(String(s.sourceId));
+         return {
+           ...s,
+@@ -3683,6 +3684,7 @@ export default function GA4Metrics() {
+       if (reportAdComparisonMetric === "users" && adComparisonChartRows.some(row => !Number.isFinite(row.users))) throw new Error("Distinct GA4 Users are unavailable for this report window");
+       const adsSubsections = customSubsections.ads || {};
+       const needsTopCampaigns = reportType !== 'custom' || adsSubsections.topCampaigns === true || adsSubsections.summary === true || adsSubsections.bestWorst === true;
++      if (needsTopCampaigns && reportAdComparisonMetric === "conversionRate" && adComparisonChartRows.some(row => !Number.isFinite(row.conversionRate))) throw new Error("GA4 session conversion rate is unavailable for this report window");
+       const needsNativeDetail = reportType !== 'custom' || adsSubsections.allCampaigns === true || adsSubsections.revenueBreakdown === true;
+       const needsRevenueBreakdown =
+         reportType !== 'custom' || adsSubsections.revenueBreakdown === true;
+@@ -4165,11 +4167,12 @@ export default function GA4Metrics() {
+       const chartSummaryByCampaign = new Map<string, any>();
+       for (const row of adComparisonChartRows) {
+         const key = String(row?.name || "").toLocaleLowerCase("en-US");
+-        const current = chartSummaryByCampaign.get(key) || { ...row, sessions: 0, users: 0, conversions: 0, revenue: 0 };
++        const current = chartSummaryByCampaign.get(key) || { ...row, sessions: 0, users: 0, conversions: 0, revenue: 0, rankingRevenue: 0 };
+         current.sessions += Number(row?.sessions || 0);
+         current.users = row.users;
+         current.conversions += Number(row?.conversions || 0);
+         current.revenue += Number(row?.revenue || 0);
++        current.rankingRevenue += row.rankingRevenue ?? row.revenue;
+         chartSummaryByCampaign.set(key, current);
+       }
+       const chartSummaryRows = Array.from(chartSummaryByCampaign.values()).map((row: any) => ({
+@@ -6367,6 +6370,7 @@ export default function GA4Metrics() {
+   const adComparisonChartRows = useMemo(() => roundGA4CampaignRevenueForDisplay(campaignBreakdownAgg.map((row) => ({
+     ...row,
+     revenue: row.unroundedRevenue + (campaignBreakdownMatchedExternalRevenue.get(row.name) || 0),
++    rankingRevenue: row.unroundedRevenue + (campaignBreakdownMatchedExternalRevenue.get(row.name) || 0),
+   }))), [campaignBreakdownAgg, campaignBreakdownMatchedExternalRevenue]);
+ 
+   const sourceRevenueBreakdowns = useMemo(() => {
+
+diff --git a/server/routes-oauth.ts b/server/routes-oauth.ts
+index e3a421e6..e9983074 100644
+--- a/server/routes-oauth.ts
++++ b/server/routes-oauth.ts
+@@ -13722,8 +13722,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
+           startDate: snapshot.windowStart,
+           endDate: snapshot.windowEnd,
+           totals: result?.totals,
+-          // Overview aggregates these raw rows; truncation here would lose conversion credits.
+-          rows: overviewCampaignBreakdown ? (Array.isArray(result?.rows) ? result.rows : []) : (Array.isArray(result?.rows) ? result.rows : []).slice(0, limit),
++          // Both consumers aggregate saved raw rows; truncation would understate campaign totals.
++          rows: Array.isArray(result?.rows) ? result.rows : [],
+           revenueWindow: {
+             source: 'ga4',
+             startDate: snapshot.windowStart,
+
+diff --git a/server/ga4-scheduled-report-pdf.ts b/server/ga4-scheduled-report-pdf.ts
+index 3e6b1516..a39b334a 100644
+--- a/server/ga4-scheduled-report-pdf.ts
++++ b/server/ga4-scheduled-report-pdf.ts
+@@ -1028,6 +1028,8 @@ async function buildGA4ReportPayload(report: any) {
+   const adComparisonChartRows = roundGA4CampaignRevenueForDisplay(campaignBreakdownAgg.map(row => ({
+     ...row, revenue: (unroundedNativeRevenue.get(row.name.toLowerCase()) ?? row.revenue)
+       + (campaignBreakdownMatchedExternalRevenue.get(row.name) || 0),
++    rankingRevenue: (unroundedNativeRevenue.get(row.name.toLowerCase()) ?? row.revenue)
++      + (campaignBreakdownMatchedExternalRevenue.get(row.name) || 0),
+   })));
+   const adComparisonChartRevenue = Number((
+     (Array.isArray((nativeCampaignRevenueBreakdown as any)?.rows) ? (nativeCampaignRevenueBreakdown as any).rows : [])
+@@ -1631,11 +1633,12 @@ export async function buildGA4ScheduledPdfAttachment(_args: {
+     const chartSummaryByCampaign = new Map<string, any>();
+     for (const row of payload.adComparisonChartRows) {
+       const key = String(row?.name || "").toLocaleLowerCase("en-US");
+-      const current = chartSummaryByCampaign.get(key) || { ...row, sessions: 0, users: 0, conversions: 0, revenue: 0 };
++      const current = chartSummaryByCampaign.get(key) || { ...row, sessions: 0, users: 0, conversions: 0, revenue: 0, rankingRevenue: 0 };
+       current.sessions += Number(row?.sessions || 0);
+       current.users = row.users;
+       current.conversions += Number(row?.conversions || 0);
+       current.revenue += Number(row?.revenue || 0);
++      current.rankingRevenue += row.rankingRevenue ?? row.revenue;
+       chartSummaryByCampaign.set(key, current);
+     }
+     const chartSummaryRows = Array.from(chartSummaryByCampaign.values()).map((row: any) => ({
+@@ -1674,6 +1677,7 @@ export async function buildGA4ScheduledPdfAttachment(_args: {
+     }
+     if (includeTopCampaigns && sortedByMetric.length > 0) {
+       if (selectedMetric === "users" && sortedByMetric.some(row => row.users == null || !Number.isFinite(row.users))) throw new Error("Distinct GA4 Users are unavailable for this report window");
++      if (selectedMetric === "conversionRate" && sortedByMetric.some(row => !Number.isFinite(row.conversionRate))) throw new Error("GA4 session conversion rate is unavailable for this report window");
+       const chartData = sortedByMetric.slice(0, 10).map((row: any) => ({ name: String(row?.name || "(not set)"), value: Number(row?.[selectedMetric] || 0) }));
+       checkPage(70);
+       doc.setFillColor(...COLORS.white); doc.setDrawColor(...COLORS.cardBorder); doc.roundedRect(MX, y, CW, 52, 3, 3, "FD");
+
+diff --git a/shared/ga4-ad-comparison-cards.ts b/shared/ga4-ad-comparison-cards.ts
+index 3f3b2545..3ecc66a8 100644
+--- a/shared/ga4-ad-comparison-cards.ts
++++ b/shared/ga4-ad-comparison-cards.ts
+@@ -23,13 +23,14 @@ export function selectGA4AdComparisonLeaderCards<T extends GA4AdComparisonCardRo
+     { title: "Lowest Revenue", metric: "revenue", ascending: true },
+     { title: "Lowest Conversion Rate", metric: "conversionRate", ascending: true },
+   ] as const).map(({ title, metric, ascending }) => {
++    const value = (row: T) => Number(metric === "revenue" ? row.rankingRevenue ?? row.revenue : row[metric]);
+     const eligible = metric === "conversionRate" ? comparisonRows.filter(row => row.sessions > 0) : comparisonRows;
+-    const unavailable = eligible.some(row => !Number.isFinite(row[metric]))
++    const unavailable = eligible.some(row => !Number.isFinite(row[metric]) || !Number.isFinite(value(row)))
+       || (metric === "conversionRate" && comparisonRows.some(row => !Number.isFinite(row.sessions)));
+     const sorted = unavailable ? [] : [...eligible].sort((a, b) =>
+-      (ascending ? Number(a[metric]) - Number(b[metric]) : Number(b[metric]) - Number(a[metric]))
++      (ascending ? value(a) - value(b) : value(b) - value(a))
+       || a.name.localeCompare(b.name));
+-    const leaders = sorted.length < 2 ? [] : sorted.filter(row => row[metric] === sorted[0][metric]);
++    const leaders = sorted.length < 2 ? [] : sorted.filter(row => value(row) === value(sorted[0]));
+     return { title, metric, leaders, unavailableReason: unavailable ? "Data unavailable" : "Not enough comparable data" };
+   });
+ 

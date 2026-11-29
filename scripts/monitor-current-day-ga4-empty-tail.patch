@@ -10574,3 +10574,18 @@ index 38288f65..01ec8011 100644
    async withGA4PropertyRequest<T>(propertyId: string, signal: AbortSignal, operation: (signal: AbortSignal) => Promise<T>): Promise<T> {
      if (!pool || !/^\d+$/.test(propertyId)) throw new Error('GA4_PROPERTY_UNVERIFIED');
      // Transaction locks bind all updated workers and pin transaction-pooled connections.
+
+diff --git a/server/live-number-provider-checks.ts b/server/live-number-provider-checks.ts
+--- a/server/live-number-provider-checks.ts
++++ b/server/live-number-provider-checks.ts
+@@ -160,7 +160,7 @@ export function checkRollingUsersWindows(scope: ReturnType<typeof resolveMonitorScope>, reference: any) {
+     checks.push({ section: "Historical Users comparisons / 7d", code: "ROLLING_USERS_CONTRACT_UNVERIFIED", status: "unverified" });
+   }
+-  const publication = { ...scope.publication, campaignBreakdown: { ...scope.publication.campaignBreakdown,
+-    meta: { ...scope.publication.campaignBreakdown.meta, distinctUsers: { ...saved, windows: saved.windows.filter((row: any) => !extra.has(key(row))) } } } };
+-  return { checks, publication };
++  // This replay verifies the full imported history in the shared comparator.
++  // Keep the checked seven-day windows so they are not falsely reported missing.
++  return { checks, publication: scope.publication };
+ }
+ 

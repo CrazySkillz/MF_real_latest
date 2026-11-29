@@ -23,13 +23,14 @@ export function selectGA4AdComparisonLeaderCards<T extends GA4AdComparisonCardRo
     { title: "Lowest Revenue", metric: "revenue", ascending: true },
     { title: "Lowest Conversion Rate", metric: "conversionRate", ascending: true },
   ] as const).map(({ title, metric, ascending }) => {
+    const value = (row: T) => Number(metric === "revenue" ? row.rankingRevenue ?? row.revenue : row[metric]);
     const eligible = metric === "conversionRate" ? comparisonRows.filter(row => row.sessions > 0) : comparisonRows;
-    const unavailable = eligible.some(row => !Number.isFinite(row[metric]))
+    const unavailable = eligible.some(row => !Number.isFinite(row[metric]) || !Number.isFinite(value(row)))
       || (metric === "conversionRate" && comparisonRows.some(row => !Number.isFinite(row.sessions)));
     const sorted = unavailable ? [] : [...eligible].sort((a, b) =>
-      (ascending ? Number(a[metric]) - Number(b[metric]) : Number(b[metric]) - Number(a[metric]))
+      (ascending ? value(a) - value(b) : value(b) - value(a))
       || a.name.localeCompare(b.name));
-    const leaders = sorted.length < 2 ? [] : sorted.filter(row => row[metric] === sorted[0][metric]);
+    const leaders = sorted.length < 2 ? [] : sorted.filter(row => value(row) === value(sorted[0]));
     return { title, metric, leaders, unavailableReason: unavailable ? "Data unavailable" : "Not enough comparable data" };
   });
 

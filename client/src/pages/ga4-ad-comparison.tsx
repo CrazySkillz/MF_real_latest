@@ -21,6 +21,7 @@ interface CampaignAgg {
   users: number;
   conversions: number;
   revenue: number;
+  rankingRevenue?: number;
   conversionRate: number;
   revenuePerSession: number;
 }
@@ -117,11 +118,12 @@ function GA4AdComparison({
     const byName = new Map<string, CampaignAgg>();
     for (const row of chartCampaignRows) {
       const key = row.name.toLocaleLowerCase("en-US");
-      const current = byName.get(key) || { ...row, sessions: 0, users: 0, conversions: 0, revenue: 0, revenuePerSession: 0 };
+      const current = byName.get(key) || { ...row, sessions: 0, users: 0, conversions: 0, revenue: 0, rankingRevenue: 0, revenuePerSession: 0 };
       current.sessions += row.sessions;
       current.users = row.users;
       current.conversions += row.conversions;
       current.revenue += row.revenue;
+      current.rankingRevenue! += row.rankingRevenue ?? row.revenue;
       byName.set(key, current);
     }
     return Array.from(byName.values()).map((row) => ({
@@ -149,7 +151,7 @@ function GA4AdComparison({
     return chartRows.slice(0, 10).map(c => ({
       name: c.name.length > 30 ? c.name.slice(0, 28) + "..." : c.name,
       fullName: c.name,
-      value: Number((c as any)[selectedMetric] || 0),
+      value: Number((c as any)[selectedMetric]),
     }));
   }, [chartRows, selectedMetric]);
 
@@ -308,7 +310,7 @@ function GA4AdComparison({
       )}
       {chartBreakdownLoading && chartSummaryRows.length === 0 ? (
         <div className="h-80 bg-muted rounded animate-pulse" />
-      ) : chartBreakdownUnavailable || (selectedMetric === "users" && chartSummaryRows.some(row => !Number.isFinite(row.users))) ? (
+      ) : chartBreakdownUnavailable || (["users", "conversionRate"].includes(selectedMetric) && chartSummaryRows.some(row => !Number.isFinite(row[selectedMetric as "users" | "conversionRate"]))) ? (
         <Card><CardContent className="p-8 text-center text-destructive">GA4 Overview Campaign Breakdown is unavailable.</CardContent></Card>
       ) : chartSummaryRows.length === 0 ? (
         <Card><CardContent className="p-8 text-center text-muted-foreground">No GA4 Overview Campaign Breakdown rows available.</CardContent></Card>

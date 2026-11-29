@@ -4,6 +4,36 @@
 
 ## Controlling Current Status
 
+### November 29, 2026 audit and bounded fixes (supersedes historical status below)
+
+**Full-section certification remains UNVERIFIED.** The current saved
+Colombian_Coffee_365 example was verified: coffee_bags has 109 sessions,
+1 conversion, EUR 40.50 revenue and 0.92% GA4 session conversion rate;
+served_here has 24 sessions, 0 conversions, EUR 0.00 revenue and 0.00%.
+Verified quantity cards show 1 and 0 units. Imported dates were
+2025-11-20 through 2026-11-29. These are a dated validation example, not constants.
+
+The audit found four boundary defects: the native route capped raw history at
+2,000 rows; missing period-rate metadata plotted as zero; removed revenue sources
+could survive in retained breakdown cache; and rounded cents could produce false
+revenue ties. The correction traces the saved snapshot route through parent
+transforms and comparison render, and propagates rate/ranking behavior through
+browser and server PDF consumers. No import, database writer or scheduler is changed.
+
+Regression coverage includes >2,000 rows, absent/nonfinite rates and verified
+zeros, removed/inactive/unknown/active sources, unchanged spend handling,
+fractional cents/refunds/mapped revenue/exact ties, and scheduled ads/custom PDFs.
+Release acceptance additionally requires an exact-revision live capture, unchanged
+saved-data/schedule comparison, startup no-refresh preflight and monitor alignment.
+Passing these checks proves the four bounded fixes, not whole-section readiness.
+
+The broader multi-provider add/edit/delete/refresh/reprocess lifecycle, damaged-data
+cleanup outside these findings, cross-tenant negative cases across every provider,
+and all report-send/delivery paths are not certified by this correction. Historical
+checkpoints below must not be used as evidence of current full-section readiness.
+
+### Historical checkpoints
+
 November 8 conversion-rate requirement: Campaign Comparison must use Overview's
 `Conversions / Sessions * 100` definition in chart rows, leaders, the overall
 summary, browser PDFs and server PDFs. Native GA4 conversion imports are unchanged.

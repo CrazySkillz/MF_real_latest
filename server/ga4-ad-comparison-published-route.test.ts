@@ -74,22 +74,23 @@ describe("Ad Comparison reads the synchronized native campaign breakdown", () =>
     }
     expect(provider.getAcquisitionBreakdown).not.toHaveBeenCalled();
   });
-  it("preserves explicit limit, debug metadata, read-only flag and unrounded fractional credits", async () => {
+  it("returns all saved aggregation rows despite a display limit, preserving metadata and fractional credits", async () => {
     const res = await request({ limit: "1", debug: "1", readOnly: "1" });
-    expect(res.code).toBe(200); expect(res.body.rows).toEqual([snapshot.campaignBreakdown.rows[0]]);
+    expect(res.code).toBe(200); expect(res.body.rows).toEqual(snapshot.campaignBreakdown.rows);
     expect(res.body.rows[0].conversions).toBe(19.25);
     expect(res.body.totals.revenue).toBe(7653.96);
     expect(res.body.meta).toEqual(snapshot.campaignBreakdown.meta); expect(res.body.validationReadOnly).toBe(true);
   });
-  it("returns all saved Overview rows before aggregation, preserving conversions after row 2000", async () => {
+  it.each(["overviewCampaignBreakdown", "adComparisonCampaignBreakdown"])("returns all saved %s rows before aggregation, preserving values after row 2000", async flag => {
     snapshot.campaignBreakdown.rows = Array.from({ length: 2001 }, (_, index) => ({
-      campaign: "sale", source: `source-${index}`, sessions: 1, users: 1, conversions: index === 2000 ? 0.75 : 0, revenue: 0,
+      campaign: "sale", source: `source-${index}`, sessions: 1, users: 1, conversions: index === 2000 ? 0.75 : 0, revenue: index === 2000 ? 40.5 : 0,
     }));
-    snapshot.campaignBreakdown.totals = { sessions: 2001, users: 7, conversions: 0.75, revenue: 0 };
-    const res = await request({ adComparisonCampaignBreakdown: "0", overviewCampaignBreakdown: "1", limit: "1", readOnly: "1" });
+    snapshot.campaignBreakdown.totals = { sessions: 2001, users: 7, conversions: 0.75, revenue: 40.5 };
+    const res = await request({ adComparisonCampaignBreakdown: "0", [flag]: "1", limit: "1", readOnly: "1" });
     expect(res.code).toBe(200);
     expect(res.body.rows).toHaveLength(2001);
     expect(res.body.rows.reduce((sum: number, row: any) => sum + row.conversions, 0)).toBe(0.75);
+    expect(res.body.rows.reduce((sum: number, row: any) => sum + row.revenue, 0)).toBe(40.5);
     expect(provider.getAcquisitionBreakdown).not.toHaveBeenCalled();
     expect(storage.updateGA4ConnectionTokens).not.toHaveBeenCalled();
   });

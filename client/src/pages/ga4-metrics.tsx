@@ -2799,7 +2799,8 @@ export default function GA4Metrics() {
     for (const d of defs) if (d) defsMap.set(String(d.id), d);
     const breakdownSources = Array.isArray((revenueBreakdownResp as any)?.sources) ? (revenueBreakdownResp as any).sources : [];
     if (breakdownSources.length > 0) {
-      const rows = breakdownSources.map((s: any) => {
+      const rows = breakdownSources.filter((s: any) => revenueSourcesResp === undefined ||
+        (defsMap.has(String(s.sourceId)) && defsMap.get(String(s.sourceId))?.isActive !== false)).map((s: any) => {
         const definition = defsMap.get(String(s.sourceId));
         return {
           ...s,
@@ -3683,6 +3684,7 @@ export default function GA4Metrics() {
       if (reportAdComparisonMetric === "users" && adComparisonChartRows.some(row => !Number.isFinite(row.users))) throw new Error("Distinct GA4 Users are unavailable for this report window");
       const adsSubsections = customSubsections.ads || {};
       const needsTopCampaigns = reportType !== 'custom' || adsSubsections.topCampaigns === true || adsSubsections.summary === true || adsSubsections.bestWorst === true;
+      if (needsTopCampaigns && reportAdComparisonMetric === "conversionRate" && adComparisonChartRows.some(row => !Number.isFinite(row.conversionRate))) throw new Error("GA4 session conversion rate is unavailable for this report window");
       const needsNativeDetail = reportType !== 'custom' || adsSubsections.allCampaigns === true || adsSubsections.revenueBreakdown === true;
       const needsRevenueBreakdown =
         reportType !== 'custom' || adsSubsections.revenueBreakdown === true;
@@ -4165,11 +4167,12 @@ export default function GA4Metrics() {
       const chartSummaryByCampaign = new Map<string, any>();
       for (const row of adComparisonChartRows) {
         const key = String(row?.name || "").toLocaleLowerCase("en-US");
-        const current = chartSummaryByCampaign.get(key) || { ...row, sessions: 0, users: 0, conversions: 0, revenue: 0 };
+        const current = chartSummaryByCampaign.get(key) || { ...row, sessions: 0, users: 0, conversions: 0, revenue: 0, rankingRevenue: 0 };
         current.sessions += Number(row?.sessions || 0);
         current.users = row.users;
         current.conversions += Number(row?.conversions || 0);
         current.revenue += Number(row?.revenue || 0);
+        current.rankingRevenue += row.rankingRevenue ?? row.revenue;
         chartSummaryByCampaign.set(key, current);
       }
       const chartSummaryRows = Array.from(chartSummaryByCampaign.values()).map((row: any) => ({
@@ -6367,6 +6370,7 @@ export default function GA4Metrics() {
   const adComparisonChartRows = useMemo(() => roundGA4CampaignRevenueForDisplay(campaignBreakdownAgg.map((row) => ({
     ...row,
     revenue: row.unroundedRevenue + (campaignBreakdownMatchedExternalRevenue.get(row.name) || 0),
+    rankingRevenue: row.unroundedRevenue + (campaignBreakdownMatchedExternalRevenue.get(row.name) || 0),
   }))), [campaignBreakdownAgg, campaignBreakdownMatchedExternalRevenue]);
 
   const sourceRevenueBreakdowns = useMemo(() => {

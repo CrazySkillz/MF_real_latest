@@ -4,6 +4,15 @@
 
 This file is the short functional overview for the GA4 `Insights` tab.
 
+29 November 2026 recommendation correction: ratio-decline findings require
+positive sessions in both compared periods, including the 3-day fallback.
+Recorded zero-activity dates still count toward complete history and valid
+volume changes. Normal Insights acquisition responses retain the verified
+property and currency needed by the existing reconciliation guard. Source
+context states its own 30-day date range when attached to weekly findings.
+See [the bounded fix record](../docs/fixes/insights-findings-fixes-2026-11-29.md);
+this correction does not certify the whole Insights subsystem.
+
 Use `GA4/INSIGHTS_PRODUCTION_READINESS.md` for the tab-level production-readiness record and `GA4/INSIGHTS_FINDINGS_CERTIFICATION_2026-09-18.md` for the separate, exact-revision findings and tracker-card certificate.
 
 <!-- ga4-insights-current-status -->

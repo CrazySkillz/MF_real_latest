@@ -1,5 +1,24 @@
 # GA4 Insights Production Readiness
 
+2026-11-29 localized recommendation fixes: the two defects in the audit below
+have a prepared correction, 196 passing focused tests, and a clean TypeScript
+check. Deployed verification is pending at this commit. See
+[`docs/fixes/insights-findings-fixes-2026-11-29.md`](../docs/fixes/insights-findings-fixes-2026-11-29.md)
+for the scope, expected findings and negative cases. Overall status stays
+**UNVERIFIED**; this does not replace whole-tab lifecycle certification.
+
+2026-11-29 current-campaign audit: **UNVERIFIED**. On deployed
+`adc25856f0d0e5b9f6c088f68b599a1dbf38d2d9`, Colombian_Coffee_365's headline
+values and all four Trends modes/six metrics matched saved history for
+2025-11-20–2026-11-29 (313 views). Two recommendation defects remain: empty
+session denominators produce unsupported ratio-decline findings, and the normal
+channel response omits property/currency metadata required by the UI. No runtime
+fix or deployment was made. See
+[`docs/fixes/colombian-coffee-365-insights-audit-2026-11-29.md`](../docs/fixes/colombian-coffee-365-insights-audit-2026-11-29.md)
+for the exact value inventory, branch reproductions, unchanged-data checks and
+unverified lifecycle paths. This newer checkpoint controls the current campaign
+audit; the older revision-specific evidence below does not certify this runtime.
+
 2026-09-29 status reconciliation: current deployed runtime `4bada059c6610293a3475932bd6fafa1e35bf57d` contains the direction-aware saved-target title correction. The latest bounded whole-surface read-parity evidence is for deployed `31ca1b08293dac4e49058e5b57dfdb492ba108b4`; the title-only runtime has not received a new exact-revision deployed certification packet. Older evidence below remains historical and revision-specific.
 
 ## Controlling Current Status

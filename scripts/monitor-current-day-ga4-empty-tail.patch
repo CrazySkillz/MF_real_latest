@@ -10589,3 +10589,92 @@ diff --git a/server/live-number-provider-checks.ts b/server/live-number-provider
 +  return { checks, publication: scope.publication };
  }
  
+
+diff --git a/client/src/pages/ga4-metrics.tsx b/client/src/pages/ga4-metrics.tsx
+index 38405e57..d8405990 100644
+--- a/client/src/pages/ga4-metrics.tsx
++++ b/client/src/pages/ga4-metrics.tsx
+@@ -1503,9 +1503,11 @@ export default function GA4Metrics() {
+     });
+   };
+ 
+-  const { data: campaign, isLoading: campaignLoading } = useQuery<Campaign>({
++  const { data: campaign, isLoading: campaignLoading, error: campaignError, refetch: refetchCampaign } = useQuery<Campaign>({
+     queryKey: ["/api/campaigns", campaignId],
+     enabled: !!campaignId,
++    refetchOnWindowFocus: query => query.state.status === "error" && (query.state.error as any)?.status !== 404 ? "always" : false,
++    refetchOnReconnect: query => query.state.status === "error" && (query.state.error as any)?.status !== 404 ? "always" : false,
+   });
+ 
+   // Helper functions for KPI display
+@@ -2040,7 +2042,7 @@ export default function GA4Metrics() {
+     staleTime: 0,
+     refetchOnWindowFocus: !ga4PublicationStatus || ga4PublicationStatusError,
+     refetchOnReconnect: !ga4PublicationStatus || ga4PublicationStatusError,
+-    refetchInterval: false,
++    refetchInterval: query => query.state.status === "error" ? 60_000 : false,
+     refetchIntervalInBackground: false,
+     queryFn: async () => {
+       const response = await fetch(
+@@ -2106,10 +2108,10 @@ export default function GA4Metrics() {
+       && previousData?.snapshot?.campaignId === campaignId
+       && previousData?.snapshot?.metrics?.financialDaily?.currency === campaignCurrency ? previousData : undefined,
+     staleTime: 0,
+-    // Scheduled publication and explicit source edits invalidate this snapshot.
+-    refetchOnWindowFocus: false,
+-    refetchOnReconnect: false,
+-    refetchInterval: false,
++    // Successful reads follow publication; failed saved-snapshot reads can recover independently.
++    refetchOnWindowFocus: query => query.state.status === "error",
++    refetchOnReconnect: query => query.state.status === "error",
++    refetchInterval: query => query.state.status === "error" ? 60_000 : false,
+     refetchIntervalInBackground: false,
+     queryFn: async () => {
+       const resp = await fetch(`/api/campaigns/${campaignId}/financial-daily-snapshot?throughDate=${encodeURIComponent(financialSnapshotThroughDate)}`);
+@@ -3370,7 +3372,7 @@ export default function GA4Metrics() {
+   })();
+   const spendKpiInputState: GA4KpiInputState = (() => {
+     if (spendSourcesError) return spendSourcesResp === undefined ? "unavailable" : "stale";
+-    if (financialDailySnapshotResp === undefined) return financialDailySnapshotError ? "unavailable" : "loading";
++    if (financialDailySnapshotResp === undefined) return financialDailySnapshotError || trafficKpiInputState === "unavailable" ? "unavailable" : "loading";
+     if (financialDailySnapshotError || overviewFinancialRefreshWarning ||
+         overviewFinancialSpendAvailable !== hasSpendSources || (overviewFinancialSpendAvailable && financialSpend !== overviewFinancialSpend)) return "stale";
+     if (spendSourceDefinitionsKnownEmpty) return "ready";
+@@ -6753,7 +6755,15 @@ export default function GA4Metrics() {
+           <Sidebar />
+           <main className="flex-1 p-8">
+             <div className="text-center py-12">
+-              <h2 className="text-2xl font-bold text-foreground mb-4">Campaign not found</h2>
++              <h2 className="text-2xl font-bold text-foreground mb-4">
++                {campaignError && (campaignError as any).status !== 404 ? "Unable to load campaign" : "Campaign not found"}
++              </h2>
++              {campaignError && (campaignError as any).status !== 404 && (
++                <div className="mb-4">
++                  <p className="text-muted-foreground/70 mb-3">The campaign could not be loaded. Please try again.</p>
++                  <Button onClick={() => void refetchCampaign()}>Try again</Button>
++                </div>
++              )}
+               <Link href="/campaigns">
+                 <Button>
+                   <ArrowLeft className="w-4 h-4 mr-2" />
+@@ -9626,6 +9636,20 @@ export default function GA4Metrics() {
+                       </p>
+                     </div>
+ 
++                    {(!!ga4InsightsDailyError || breakdownError || !!ga4Error || financialDailySnapshotError) && (
++                      <div role="status" data-testid="insights-read-status" className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-100 space-y-1">
++                        {!!ga4InsightsDailyError && <p>{ga4InsightsDailyResp === undefined
++                          ? "Trend history could not load. History-based checks are unavailable."
++                          : "Trend history could not update. Trends, Data Summary and history-based findings show previously loaded data."}</p>}
++                        {breakdownError && <p>Channel data could not load. Channel findings are unavailable and excluded from the finding counts.</p>}
++                        {!!ga4Error && <p>Daily summary data could not load. Dependent financial checks may be unavailable.</p>}
++                        {financialDailySnapshotError && <p>{financialDailySnapshotResp === undefined
++                          ? "Financial data could not load. Financial findings are unavailable and excluded from the finding counts."
++                          : "Financial data could not update. Previously loaded financial figures remain subject to their saved-data checks."}</p>}
++                        <p>Available checks remain visible. Failed saved-data reads retry automatically; returning to this tab also checks again.</p>
++                      </div>
++                    )}
++
+                     {(() => {
+                       const executiveSpendAvailable = ["ready", "stale"].includes(snapshotSpendKpiInputState);
+                       const executiveRevenueAvailable = ["ready", "stale"].includes(snapshotRevenueKpiInputState);

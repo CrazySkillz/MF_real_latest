@@ -1,5 +1,5 @@
 {
-  "expectedCommit": "e522ea24a844bbab145dc1818629c26dc026e998",
+  "expectedCommit": "2dd1d712fdcd33426ddb1badf7744274c9b3a4bf",
   "files": [
     {
       "path": "client/src/components/AddRevenueWizardModal.tsx",
@@ -49,7 +49,7 @@
     {
       "path": "client/src/pages/ga4-metrics.tsx",
       "before": "88c671da80aee74bb37aeec5cec11a4280c1240bf4bb14dd644b691f37ada83f",
-      "after": "1bfcc019b4ae1d940ea98acec666df94500ad09b40f6acf7309a7347e5d53c63"
+      "after": "2c064a0944eff99b330a522f6aa0984f0c9d61f4fa51d0a3890af7db2e46e56f"
     },
     {
       "path": "client/src/pages/reports.tsx",

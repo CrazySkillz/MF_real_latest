@@ -57,34 +57,6 @@
           "replacementPdfSha256": "9b8a29bd269d080fdd75833da2a71296fdbef942d7e3cfb3d6a60cbf64a37778"
         }
       ]
-    },
-    {
-      "campaignIdHash": "de4775c3b435",
-      "reportingTimeZone": "Europe/Amsterdam",
-      "historicalReports": [
-        {
-          "snapshotHash": "57adb8588fd7",
-          "payloadSha256": "1aa0835db4748f5d6ddbdf23ab39e78172f38a9aafc4cb7617e6ee9d307db5be",
-          "replacementHash": "65c3e40c5e83",
-          "replacementPdfSha256": "d69d8b4d29c4f1c29e8ace31a6e1d756430b52f825879e6b82664367869e41aa"
-        },
-        {
-          "snapshotHash": "ad7b600c87b6",
-          "payloadSha256": "3295503b5fc21f47788f82050a9efad26f05a05d4d5337c4bb576b205447735d",
-          "replacementHash": "068b94c5d978",
-          "replacementPdfSha256": "a367b0e9f424a2138ce8b0148be71ac1d9872a51c621bcc5a39fffd1d445b7e7"
-        },
-        {
-          "snapshotHash": "d0d2ef39f900",
-          "payloadSha256": "6ccf0c39803f4fb2b0283f15a5821c14978132f4d759da3e9e47915df23b99a3",
-          "replacementHash": "068b94c5d978",
-          "replacementPdfSha256": "a367b0e9f424a2138ce8b0148be71ac1d9872a51c621bcc5a39fffd1d445b7e7"
-        }
-      ]
-    },
-    {
-      "campaignIdHash": "156b23ba019e",
-      "reportingTimeZone": "Europe/Amsterdam"
     }
   ]
 }

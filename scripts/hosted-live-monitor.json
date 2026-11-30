@@ -7,14 +7,6 @@
     {
       "campaignIdHash": "b85505d40a0a",
       "reportingTimeZone": "Europe/Amsterdam"
-    },
-    {
-      "campaignIdHash": "de4775c3b435",
-      "reportingTimeZone": "Europe/Amsterdam"
-    },
-    {
-      "campaignIdHash": "156b23ba019e",
-      "reportingTimeZone": "Europe/Amsterdam"
     }
   ],
   "reportingMode": "current_day"

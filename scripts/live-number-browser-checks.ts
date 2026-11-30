@@ -225,8 +225,64 @@ export async function cardValue(page: Page, label: string, scope?: string): Prom
   }, { label, scope });
 }
 
+// Derive expectations from saved inputs, independently of the application's ranking helper.
+export function expectedComparisonRankingCards(rows: ReturnType<typeof expectedBrowserCampaignRows>, quantity: any,
+  scope: { campaignId: string; propertyId: string; startDate: string; endDate: string; currency: string }) {
+  const cards: { title: string; label: string; detail: string; units: boolean }[] = [];
+  if (rows.length < 2) return cards;
+  const money = new Intl.NumberFormat("en-US", { style: "currency", currency: scope.currency, minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  for (const [title, metric, highest] of [["Highest Revenue", "revenue", true], ["Highest Conversion Rate", "conversionRate", true],
+    ["Lowest Revenue", "revenue", false], ["Lowest Conversion Rate", "conversionRate", false]] as const) {
+    const eligible = metric === "conversionRate" ? rows.filter(row => row.sessions > 0) : rows;
+    const value = (row: typeof rows[number]) => metric === "revenue" ? row.exact / 100 : row.conversionRate;
+    const invalid = eligible.some(row => !Number.isFinite(row[metric]) || !Number.isFinite(value(row)))
+      || metric === "conversionRate" && rows.some(row => !Number.isFinite(row.sessions));
+    const extreme = (highest ? Math.max : Math.min)(...eligible.map(value));
+    const leaders = invalid || eligible.length < 2 ? [] : eligible.filter(row => value(row) === extreme).sort((a, b) => a.name.localeCompare(b.name));
+    const leader = leaders[0];
+    cards.push({ title, units: false, label: leader ? leaders.map(row => row.name).join(", ") + (leaders.length > 1 ? " (tie)" : "")
+      : invalid ? "Data unavailable" : "Not enough comparable data",
+      detail: !leader ? "Comparison unavailable" : metric === "revenue" ? money.format(leader.revenue) + " revenue"
+        : leader.conversionRate.toFixed(2) + "%" + (leaders.length > 1 ? " conversion rate" : " · " + leader.sessions.toLocaleString("en-US") + " sessions") });
+  }
+  const key = (name: string) => name.trim().toLowerCase(), names = rows.map(row => key(row.name));
+  const verifiedQuantity = quantity?.version === 1 && quantity.metric === "itemsPurchased" && quantity.attribution === "sessionCampaignName"
+    && quantity.campaignId === scope.campaignId && quantity.propertyId === scope.propertyId
+    && quantity.startDate === scope.startDate && quantity.endDate === scope.endDate
+    && names.every(Boolean) && new Set(names).size === names.length && Array.isArray(quantity.campaigns)
+    && quantity.campaigns.length === names.length && new Set(quantity.campaigns.map((row: any) => typeof row?.name === "string" ? key(row.name) : "")).size === names.length
+    && quantity.campaigns.every((row: any) => typeof row?.name === "string" && names.includes(key(row.name)) && Number.isSafeInteger(row.units) && row.units >= 0);
+  if (verifiedQuantity) for (const [title, highest] of [["Highest Units Sold", true], ["Fewest Units Sold", false]] as const) {
+    const units = (highest ? Math.max : Math.min)(...quantity.campaigns.map((row: any) => row.units));
+    const leaders = rows.filter(row => quantity.campaigns.some((q: any) => key(q.name) === key(row.name) && q.units === units)).sort((a, b) => a.name.localeCompare(b.name));
+    cards.push({ title, units: true, label: leaders.map(row => row.name).join(", ") + (leaders.length > 1 ? " (tie)" : ""),
+      detail: units.toLocaleString("en-US") + (units === 1 ? " unit sold" : " units sold") });
+  }
+  return cards;
+}
+
+export async function checkComparisonRankingCards(page: Page, expected: ReturnType<typeof expectedComparisonRankingCards>): Promise<NumberCheck[]> {
+  const section = "Screen GA4 Campaign Comparison";
+  const actual = await page.locator('[role="tabpanel"][data-state="active"] [data-testid="comparison-ranking-card"], [role="tabpanel"][data-state="active"] [data-testid="comparison-units-card"]').evaluateAll(elements =>
+    elements.filter(el => (el as HTMLElement).offsetHeight > 0).map(el => ({ units: el.getAttribute("data-testid") === "comparison-units-card", text: el.textContent || "" })));
+  const clean = (text: string) => text.replace(/\s+/g, " ").trim();
+  const checks: NumberCheck[] = [{ section, code: "RANKING_CARD_COUNT", status: actual.filter(c => !c.units).length === expected.filter(c => !c.units).length ? "passed" : "difference" },
+    { section, code: "UNITS_CARD_VISIBILITY", status: actual.filter(c => c.units).length === expected.filter(c => c.units).length ? "passed" : "difference" }];
+  for (const card of expected) {
+    // textContent has no implicit newlines between child elements. Compare the complete
+    // card, including exact names/ties, units, currency, precision and supporting text.
+    const wanted = clean(card.title + card.label + card.detail + (card.units ? "GA4 items purchased · attributed by session campaign" : ""));
+    checks.push({ section, code: card.title.toUpperCase().replaceAll(" ", "_"),
+      status: actual.filter(a => a.units === card.units && clean(a.text) === wanted).length === 1 ? "passed" : "difference" });
+  }
+  return checks;
+}
+
 export async function checkBrowserNumbers(snapshot: LiveNumberSnapshot, outputs: Record<string, any>, read: BrowserRead, now = new Date(), observe?: (kind: string, key: string, text: string) => Promise<void>): Promise<NumberCheck[]> {
   const checks: NumberCheck[] = [], e = expectedOutputNumbers(snapshot, now), cid = snapshot.campaign.id;
+  // The monitor also replays a pinned older test app. Select its contract from
+  // pinned source, never from missing DOM elements (which could hide a regression).
+  const rankingCards = (await readFile(resolve("client/src/pages/ga4-ad-comparison.tsx"), "utf8")).includes('data-testid="campaign-comparison-rankings"');
   const js = await browserBundle();
   const css = (await postcss([tailwindcss({ config: resolve("tailwind.config.ts") })]).process(await readFile("client/src/index.css", "utf8"), { from: resolve("client/src/index.css") })).css;
   const server = createServer((req, res) => {
@@ -364,9 +420,11 @@ export async function checkBrowserNumbers(snapshot: LiveNumberSnapshot, outputs:
         for (const [metric, title] of [["sessions", "Sessions"], ["users", "Users"], ["conversions", "Conversions"], ["revenue", "Revenue"], ["conversionRate", "Conversion Rate"]]) {
           if (metric !== "sessions") { await page.getByRole("tabpanel").getByRole("combobox").click(); await page.getByRole("option", { name: `${title} (High to Low)`, exact: true }).click(); }
           await charts("Screen GA4 Campaign Comparison", "campaign", metric);
-          if (metric === "sessions") await cards("Screen GA4 Campaign Comparison", [["Total Sessions", e.totals.sessions, 0]]);
-          if (metric === "users") await cards("Screen GA4 Campaign Comparison", [["Total Users", e.totals.users, 0]]);
-          if (["conversions", "conversionRate"].includes(metric)) {
+          if (rankingCards) checks.push(...await checkComparisonRankingCards(page, expectedComparisonRankingCards(expectedBrowserCampaignRows(snapshot, now),
+            e.scope.publication.campaignBreakdown.meta.unitsSold, { campaignId: cid, propertyId: e.scope.connection.propertyId, startDate: e.scope.startDate, endDate: e.scope.endDate, currency: e.scope.currency })));
+          if (!rankingCards && metric === "sessions") await cards("Screen GA4 Campaign Comparison", [["Total Sessions", e.totals.sessions, 0]]);
+          if (!rankingCards && metric === "users") await cards("Screen GA4 Campaign Comparison", [["Total Users", e.totals.users, 0]]);
+          if (!rankingCards && ["conversions", "conversionRate"].includes(metric)) {
             const rows = expectedBrowserCampaignRows(snapshot, now), sessions = e.scope.publication.campaignBreakdown.meta.distinctUsers?.sessionTotalsVersion ? e.totals.sessions! : rows.reduce((sum, row) => sum + row.sessions, 0);
             const conversions = rows.reduce((sum, row) => sum + row.conversions, 0);
             const numerator = rows.reduce((sum, row) => sum + (snapshot.comparisonRateDefinition === "conversions_per_session" ? row.conversions : row.weighted), 0);

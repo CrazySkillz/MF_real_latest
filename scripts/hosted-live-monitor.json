@@ -1,6 +1,6 @@
 {
   "baseUrl": "https://app.mimosaas.app",
-  "expectedCommit": "2dd1d712fdcd33426ddb1badf7744274c9b3a4bf",
+  "expectedCommit": "3594d6624135e0129db6096b3933c978e429a0c9",
   "graceMinutes": 20,
   "maxResponseMilliseconds": 5000,
   "campaigns": [

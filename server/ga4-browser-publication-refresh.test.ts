@@ -462,7 +462,12 @@ describe("GA4 browser publication coordination", () => {
     const visit = (node: ts.Node) => {
       if (ts.isPropertyAssignment(node) && node.name.getText(tree) === "refetchInterval") {
         const expression = node.initializer.getText(tree);
-        if (expression !== "false") expect(expression.includes("nextCheckAt") || expression.includes("getImportedRevenueRefetchInterval")).toBe(true);
+        if (expression !== "false" && !expression.includes("nextCheckAt") && !expression.includes("getImportedRevenueRefetchInterval")) {
+          const interval = compile("return " + expression, {});
+          expect(interval({ state: { status: "success" } })).toBe(false);
+          expect(interval({ state: { status: "pending" } })).toBe(false);
+          expect(interval({ state: { status: "error" } })).toBe(60_000);
+        }
         checked++;
       }
       if (ts.isPropertyAssignment(node) && node.name.getText(tree) === "refetchIntervalInBackground") expect(node.initializer.getText(tree)).toBe("false");
@@ -470,8 +475,8 @@ describe("GA4 browser publication coordination", () => {
     };
     visit(tree); expect(checked).toBe(20);
     const financialQuery = page.slice(page.indexOf("data: financialDailySnapshotResp"), page.indexOf("const ga4Metrics = useMemo"));
-    expect(financialQuery).toContain("refetchInterval: false");
-    expect(financialQuery).toContain("refetchOnWindowFocus: false");
+    expect(financialQuery).toContain('refetchInterval: query => query.state.status === "error" ? 60_000 : false');
+    expect(financialQuery).toContain('refetchOnWindowFocus: query => query.state.status === "error"');
     const toDateQuery = page.slice(page.indexOf("data: ga4ToDateResp"), page.indexOf("const dailySummedTotals"));
     expect(toDateQuery).toContain("refetchInterval: false");
     expect(toDateQuery).toContain("refetchOnWindowFocus: false");

@@ -639,7 +639,7 @@ describe("Insights financial recommendation input states", () => {
   }
   visit(source);
   const evaluate = (name: string, changes: Record<string, any> = {}) => {
-    const args: Record<string, any> = { nativeRevenueKpiInputState: "ready", importedRevenueKpiInputState: "ready", snapshotRevenueKpiInputState: "ready",
+    const args: Record<string, any> = { trafficKpiInputState: "ready", nativeRevenueKpiInputState: "ready", importedRevenueKpiInputState: "ready", snapshotRevenueKpiInputState: "ready",
       financialRevenue: 130, overviewFinancialRevenue: 130, spendSourcesError: false, spendSourcesResp: { sources: [{}] },
       financialDailySnapshotResp: { snapshot: {} }, financialDailySnapshotError: false, overviewFinancialRefreshWarning: null,
       overviewFinancialSpendAvailable: true, hasSpendSources: true, financialSpend: 20, overviewFinancialSpend: 20,
@@ -655,6 +655,7 @@ describe("Insights financial recommendation input states", () => {
     expect(evaluate("spendKpiInputState")).toBe("ready");
     for (const changes of [{ financialSpend: 30 }, { hasSpendSources: false }, { financialDailySnapshotError: true }]) expect(evaluate("spendKpiInputState", changes)).toBe("stale");
     expect(evaluate("spendKpiInputState", { financialDailySnapshotResp: undefined })).toBe("loading");
+    expect(evaluate("spendKpiInputState", { financialDailySnapshotResp: undefined, trafficKpiInputState: "unavailable" })).toBe("unavailable");
     expect(evaluate("spendKpiInputState", { overviewFinancialSpendAvailable: false, hasSpendSources: false, spendSourceDefinitionsKnownEmpty: true })).toBe("ready");
   });
 });

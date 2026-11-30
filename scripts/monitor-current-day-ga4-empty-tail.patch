@@ -10678,3 +10678,30 @@ index 38405e57..d8405990 100644
                      {(() => {
                        const executiveSpendAvailable = ["ready", "stale"].includes(snapshotSpendKpiInputState);
                        const executiveRevenueAvailable = ["ready", "stale"].includes(snapshotRevenueKpiInputState);
+
+diff --git a/client/src/pages/ga4-metrics.tsx b/client/src/pages/ga4-metrics.tsx
+index d8405990..b12eb3f0 100644
+--- a/client/src/pages/ga4-metrics.tsx
++++ b/client/src/pages/ga4-metrics.tsx
+@@ -1741,7 +1741,9 @@ export default function GA4Metrics() {
+     queryFn: async () => {
+       const response = await fetch(`/api/platforms/google_analytics/kpis?campaignId=${encodeURIComponent(String(campaignId))}`);
+       if (!response.ok) throw new Error("Failed to fetch KPIs");
+-      return response.json();
++      const data = await response.json();
++      if (!Array.isArray(data)) throw new Error("Invalid KPI list response");
++      return data;
+     },
+   });
+   const platformKPIs = Array.isArray(platformKPIData) ? platformKPIData : [];
+@@ -1753,7 +1755,9 @@ export default function GA4Metrics() {
+     queryFn: async () => {
+       const response = await fetch(`/api/platforms/google_analytics/benchmarks?campaignId=${encodeURIComponent(String(campaignId || ""))}`);
+       if (!response.ok) throw new Error("Failed to fetch benchmarks");
+-      return response.json();
++      const data = await response.json();
++      if (!Array.isArray(data)) throw new Error("Invalid Benchmark list response");
++      return data;
+     },
+   });
+   const benchmarks = Array.isArray(benchmarkData) ? benchmarkData : [];

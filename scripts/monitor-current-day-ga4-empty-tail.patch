@@ -12359,3 +12359,477 @@ index 05ef9b42..bbebbf69 100644
  const getFinancialReportingDateOrdinal = (now: Date, reportingTimeZone?: string | null): number => {
    const buildOrdinal = (timeZone: string) => {
      const parts = new Intl.DateTimeFormat("en-US", {
+
+diff --git a/client/src/pages/trend-analysis.tsx b/client/src/pages/trend-analysis.tsx
+index 5b9273d8..631093b2 100644
+--- a/client/src/pages/trend-analysis.tsx
++++ b/client/src/pages/trend-analysis.tsx
+@@ -17,6 +17,8 @@ import {
+ import { format, subDays } from "date-fns";
+ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+ import { useState, useMemo } from "react";
++import { Button } from "@/components/ui/button";
++import { validateFinancialAnalysisResponse } from "@/lib/financial-executive-actions";
+ import {
+   detectTrendAnomalies,
+   deriveExactCumulativeGA4Traffic,
+@@ -25,6 +27,9 @@ import {
+   filterTrendRowsToCalendarWindow,
+   formatExactTrendCount,
+   formatTrendComparison,
++  isValidTrendDate,
++  validateTrendAggregateResponse,
++  resolveSavedTrendNativeRevenue,
+   resolveVerifiedTrendGA4DailyRows,
+   resolveCompatibleTrendFinancialDaily,
+   resolveTrendConsumerMode,
+@@ -82,9 +87,16 @@ export default function TrendAnalysis() {
+   const trendDateRange = `${perfDays}days`;
+ 
+   // ─── Data Queries (all fetched on load, not gated by tab) ────────
+-  const { data: campaign, isLoading: campaignLoading, error: campaignError } = useQuery({
++  const { data: campaign, isLoading: campaignLoading, error: campaignError, refetch: retryCampaign } = useQuery<any>({
+     queryKey: ["/api/campaigns", campaignId],
+     enabled: !!campaignId,
++    queryFn: async () => {
++      const response = await fetch(`/api/campaigns/${campaignId}`, { credentials: "include" });
++      if (!response.ok) throw Object.assign(new Error("Unable to load campaign"), { status: response.status });
++      const data = await response.json();
++      if (data?.id !== campaignId || typeof data.name !== "string") throw new Error("Campaign response could not be verified");
++      return data;
++    },
+   });
+ 
+   const { data: connectedPlatforms } = useQuery({
+@@ -92,23 +104,30 @@ export default function TrendAnalysis() {
+     enabled: !!campaignId,
+   });
+ 
+-  const { data: kpis = [], isFetched: trendKpisFetched } = useQuery<any[]>({
++  const { data: kpis, isFetched: trendKpisFetched, error: trendKpisError, refetch: retryKpis } = useQuery<any[]>({
+     queryKey: [`/api/platforms/google_analytics/kpis`, campaignId],
+     enabled: !!campaignId,
+     queryFn: async () => {
+       const response = await fetch(`/api/platforms/google_analytics/kpis?campaignId=${encodeURIComponent(String(campaignId))}`);
+       if (!response.ok) throw new Error("Failed to fetch GA4 KPIs");
+-      return response.json();
++      const data = await response.json();
++      if (!Array.isArray(data) || data.some((row: any) => !row || row.campaignId !== campaignId
++        || typeof (row.metric || row.name) !== "string" || row.targetValue == null
++        || !["string", "number"].includes(typeof row.targetValue) || !Number.isFinite(Number(row.targetValue)))) {
++        throw new Error("KPI targets could not be verified");
++      }
++      return data;
+     },
+   });
+ 
+-  const { data: trendGA4ConnectionsResponse, isFetched: trendGA4ConnectionsFetched, error: trendGA4ConnectionsError } = useQuery<any>({
++  const { data: trendGA4ConnectionsResponse, isFetched: trendGA4ConnectionsFetched, error: trendGA4ConnectionsError, refetch: retryConnections } = useQuery<any>({
+     queryKey: ["/api/campaigns", campaignId, "ga4-connections", "performance-summary-read-only"],
+     enabled: !!campaignId,
+     queryFn: async () => {
+       const response = await fetch(`/api/campaigns/${campaignId}/ga4-connections?readOnly=1`);
+       const data = await response.json().catch(() => null);
+-      if (!response.ok || !data || data?.success === false) throw new Error(data?.error || "Failed to fetch GA4 connections");
++      if (!response.ok || data?.success !== true || !Array.isArray(data.connections)
++        || data.connections.some((connection: any) => !connection || !/^\d+$/.test(String(connection.propertyId || "")))) throw new Error(data?.error || "Failed to fetch GA4 connections");
+       return data;
+     },
+   });
+@@ -119,14 +138,18 @@ export default function TrendAnalysis() {
+     (trendGA4Connections.find((connection: any) => connection?.isPrimary) || trendGA4Connections[0])?.propertyId || "",
+   );
+ 
+-  const { data: ga4Daily, isFetched: trendGA4DailyFetched, error: trendGA4DailyError } = useQuery<any>({
++  const { data: ga4Daily, isFetched: trendGA4DailyFetched, error: trendGA4DailyError, refetch: retryDaily } = useQuery<any>({
+     queryKey: ["/api/campaigns", campaignId, "ga4-daily", TREND_GA4_DAILY_DAYS, trendGA4PropertyId, "trend-read-only-history"],
+     enabled: !!campaignId && !!trendGA4PropertyId,
+     queryFn: async () => {
+       const resp = await fetch(`/api/campaigns/${campaignId}/ga4-daily?days=${TREND_GA4_DAILY_DAYS}&propertyId=${encodeURIComponent(trendGA4PropertyId)}&readOnly=1&includeTrendsHistory=1`);
+       const data = await resp.json().catch(() => null);
+       if (!resp.ok || !data || data?.success === false || data?.validationReadOnly !== true
+-        || String(data?.propertyId || "") !== trendGA4PropertyId) {
++        || String(data?.propertyId || "") !== trendGA4PropertyId
++        || [data.startDate, data.endDate, data.dataThroughDate, data.overviewStartDate].some(date => !isValidTrendDate(date))
++        || data.latestStoredDailyDate != null && !isValidTrendDate(data.latestStoredDailyDate)
++        || !Array.isArray(data.data) || data.data.some((row: any) => !isValidTrendDate(row?.date))
++        || !Array.isArray(data.trendsData) || data.trendsData.some((row: any) => !isValidTrendDate(row?.date))) {
+         throw new Error(data?.error || "Failed to fetch cumulative GA4 Trend inputs");
+       }
+       return data;
+@@ -137,14 +160,14 @@ export default function TrendAnalysis() {
+     refetchOnWindowFocus: true,
+   });
+ 
+-  const { data: outcomeTotals, isFetched: outcomeTotalsFetched, error: outcomeTotalsError } = useQuery<any>({
++  const { data: outcomeTotals, isFetched: outcomeTotalsFetched, error: outcomeTotalsError, refetch: retryTotals } = useQuery<any>({
+     queryKey: [`/api/campaigns/${campaignId}/outcome-totals`, "90days", "persisted-only"],
+-    enabled: !!campaignId,
++    enabled: !!campaignId && campaign?.id === campaignId,
+     queryFn: async () => {
+       const response = await fetch(`/api/campaigns/${campaignId}/outcome-totals?dateRange=90days&persistedOnly=1`, { credentials: "include" });
+       const data = await response.json().catch(() => null);
+       if (!response.ok || !data?.performanceSummary) throw new Error(data?.error || "Failed to fetch cumulative Trend totals");
+-      return data;
++      return validateFinancialAnalysisResponse(data, campaign);
+     },
+     staleTime: 0,
+     refetchInterval: TREND_REFRESH_MS,
+@@ -157,7 +180,7 @@ export default function TrendAnalysis() {
+     perfDays,
+   );
+   const trendFinancialComparisonUrl = `/api/campaigns/${campaignId}/snapshots/comparison?type=last_week&snapshotType=financial_daily&comparisonDate=${trendComparisonDate}&persistedOnly=1`;
+-  const { data: trendFinancialComparison, isFetched: trendFinancialComparisonFetched, error: trendFinancialComparisonError } = useQuery<any>({
++  const { data: trendFinancialComparison, isFetched: trendFinancialComparisonFetched, error: trendFinancialComparisonError, refetch: retryFinancialComparison } = useQuery<any>({
+     queryKey: [trendFinancialComparisonUrl, "trend-exact-financial"],
+     enabled: !!campaignId && !!trendComparisonDate,
+     queryFn: async () => {
+@@ -174,6 +197,36 @@ export default function TrendAnalysis() {
+     refetchOnWindowFocus: true,
+   });
+ 
++  // This fallback only reads verified saved native revenue; it never derives through a provider refresh.
++  const nativeRevenueOnly = outcomeTotals?.financialInputs?.revenue?.length === 1
++    && outcomeTotals.financialInputs.revenue[0]?.id === "ga4_native_revenue"
++    && outcomeTotals.performanceSummary?.sources?.filter((source: any) => source?.connected && source.category !== "financial").every((source: any) => source.id === "ga4");
++  const savedRevenueEnabled = !!campaignId && !!trendGA4PropertyId && !!trendComparisonDate && nativeRevenueOnly
++    && trendComparisonDate >= outcomeTotals.performanceSummary.currentValueWindow.startDate
++    && trendFinancialComparisonFetched && resolveCompatibleTrendFinancialDaily({
++      snapshot: trendFinancialComparison?.previous, campaignId: String(campaignId), comparisonDate: trendComparisonDate,
++      campaignCurrency: String(campaign?.currency || "USD").trim().toUpperCase(),
++      currentValueWindow: outcomeTotals.performanceSummary.currentValueWindow,
++    })?.inputs?.revenue?.available !== true;
++  const { data: savedRevenueHistory, isFetched: savedRevenueFetched, error: savedRevenueError, refetch: retrySavedRevenue } = useQuery<any>({
++    queryKey: ["/api/campaigns", campaignId, "trend-saved-revenue", trendGA4PropertyId, trendComparisonDate],
++    enabled: savedRevenueEnabled,
++    queryFn: async () => {
++      const response = await fetch(`/api/campaigns/${campaignId}/ga4-to-date?propertyId=${encodeURIComponent(trendGA4PropertyId)}&insightsScope=1&readOnly=1&financialHistory=1&endDate=${trendComparisonDate}`);
++      const data = await response.json().catch(() => null);
++      if (!response.ok || data?.success !== true || data.validationReadOnly !== true
++        || data.propertyId !== trendGA4PropertyId || data.endDate !== trendComparisonDate
++        || !isValidTrendDate(data.startDate) || !isValidTrendDate(data.historyBasis?.endDate)
++        || resolveSavedTrendNativeRevenue(data, { campaignId: String(campaignId), propertyId: trendGA4PropertyId,
++          comparisonDate: trendComparisonDate, currency: String(campaign?.currency || "USD").trim().toUpperCase(), outcomeTotals }) === null) throw new Error("Saved Revenue comparison could not be verified");
++      return data;
++    },
++    staleTime: 0,
++    refetchInterval: TREND_REFRESH_MS,
++    refetchIntervalInBackground: false,
++    refetchOnWindowFocus: true,
++  });
++
+   const { data: linkedinDaily } = useQuery({
+     queryKey: ["/api/campaigns", campaignId, "linkedin-daily", perfDays],
+     enabled: !!campaignId,
+@@ -232,6 +285,7 @@ export default function TrendAnalysis() {
+     isPlaceholderData: isTrendAnalysisRefreshing,
+     isFetched: trendAnalysisFetched,
+     error: trendAnalysisError,
++    refetch: retryAggregate,
+   } = useQuery({
+     queryKey: [`/api/campaigns/${campaignId}/trend-analysis`, trendDateRange, perfDays],
+     enabled: !!campaignId,
+@@ -241,7 +295,7 @@ export default function TrendAnalysis() {
+       });
+       const data = await resp.json().catch(() => null);
+       if (!resp.ok || !data) throw new Error(data?.error || "Failed to fetch Trend Analysis");
+-      return data;
++      return validateTrendAggregateResponse(data, String(campaignId), trendDateRange);
+     },
+     staleTime: 0,
+     refetchInterval: TREND_REFRESH_MS,
+@@ -446,7 +500,7 @@ export default function TrendAnalysis() {
+     selectedStartDate: selectedTrendStartDate,
+   }) : null;
+   const verifiedTrendGA4ComparisonRows = usesCumulativeGA4Consumer ? resolveVerifiedTrendGA4DailyRows({
+-    dailyResponse: ga4Daily,
++    dailyResponse: { ...ga4Daily, startDate: schedulerHistoryStartDate, data: ga4Daily?.trendsData },
+     propertyId: trendGA4PropertyId,
+     selectedStartDate: selectedTrendComparisonStartDate,
+   }) : null;
+@@ -618,13 +672,17 @@ export default function TrendAnalysis() {
+     ctr: aggregateMetricValue("ctr"),
+   } : null;
+   const historicalSpend = financialSnapshotValue(compatibleHistoricalFinancialDaily, "spend");
+-  const historicalRevenue = financialSnapshotValue(compatibleHistoricalFinancialDaily, "revenue");
++  const savedNativeRevenue = cumulativeGA4CurrentCompatible ? resolveSavedTrendNativeRevenue(savedRevenueHistory, {
++    campaignId: String(campaignId), propertyId: trendGA4PropertyId, comparisonDate: trendComparisonDate,
++    currency: campaignCurrency, outcomeTotals,
++  }) : null;
++  const historicalRevenue = financialSnapshotValue(compatibleHistoricalFinancialDaily, "revenue") ?? savedNativeRevenue;
+   const historicalFinancialRatios = deriveTrendFinancialRatios({
+     spend: historicalSpend,
+     revenue: historicalRevenue,
+     conversions: exactTrafficComparison?.previous.conversions ?? null,
+   });
+-  const authoritativeTrendPrevious = exactTrafficComparison || compatibleHistoricalFinancialDaily ? {
++  const authoritativeTrendPrevious = exactTrafficComparison || compatibleHistoricalFinancialDaily || savedNativeRevenue !== null ? {
+     users: exactTrafficComparison?.previous.users ?? null,
+     sessions: exactTrafficComparison?.previous.sessions ?? null,
+     engagedSessions: exactTrafficComparison?.previous.engagedSessions ?? null,
+@@ -786,8 +844,8 @@ export default function TrendAnalysis() {
+         const currentValue = (current as any)[key];
+         const previousValue = (previous as any)?.[key];
+         return [key, Number.isFinite(currentValue) && Number.isFinite(previousValue)
+-          && (!usesCumulativeGA4Consumer || Number(previousValue) > 0)
+-          ? pctChange(Number(currentValue), Number(previousValue))
++          && (!usesCumulativeGA4Consumer || Number(previousValue) >= 0)
++          ? usesCumulativeGA4Consumer && Number(previousValue) === 0 ? Number(currentValue) - Number(previousValue) : pctChange(Number(currentValue), Number(previousValue))
+           : null];
+       }),
+     );
+@@ -1369,15 +1427,10 @@ export default function TrendAnalysis() {
+   }, [trendAggregate, overviewTrendData, efficiencyTrendData, conversionFunnelData, platformBreakdownData, campaignCurrency, usesCumulativeGA4Consumer, executiveROASDecisionReady]);
+ 
+   const toggleSeries = (key: string) => {
+-    setVisibleSeries(prev => {
+-      const hasInitialSelection = prev.size === 3
+-        && ["spend", "revenue", "conversions"].every((item) => prev.has(item));
+-      const next = new Set(hasInitialSelection && usesCumulativeGA4Consumer
+-        ? ["users", "sessions", "conversions"]
+-        : prev);
+-      if (next.has(key)) next.delete(key); else next.add(key);
+-      return next;
+-    });
++    const next = new Set<string>(overviewVisibleSeries as Set<string>);
++    if (next.has(key) && next.size === 1) return;
++    if (next.has(key)) next.delete(key); else next.add(key);
++    setVisibleSeries(next);
+   };
+ 
+   // KPI targets for reference lines
+@@ -1398,6 +1451,14 @@ export default function TrendAnalysis() {
+     return targets;
+   }, [kpis]);
+ 
++  const retryTrendReads = () => Promise.allSettled([
++    retryCampaign(), retryKpis(), retryConnections(), retryAggregate(),
++    ...(campaign?.id === campaignId ? [retryTotals()] : []),
++    ...(trendGA4PropertyId ? [retryDaily()] : []),
++    ...(trendComparisonDate ? [retryFinancialComparison()] : []),
++    ...(savedRevenueEnabled ? [retrySavedRevenue()] : []),
++  ]);
++
+   // ─── Loading / Error States ──────────────────────────────────────
+   if (campaignLoading) {
+     return (
+@@ -1418,7 +1479,7 @@ export default function TrendAnalysis() {
+     );
+   }
+ 
+-  if (campaignError || !campaign) {
++  if (!campaign || [401, 403, 404].includes((campaignError as any)?.status)) {
+     return (
+       <div className="min-h-screen bg-background">
+         <Navigation />
+@@ -1426,8 +1487,9 @@ export default function TrendAnalysis() {
+           <Sidebar />
+           <main className="flex-1 p-8">
+             <div className="text-center py-8">
+-              <h1 className="text-xl font-semibold text-foreground mb-2">Campaign Not Found</h1>
++              <h1 className="text-xl font-semibold text-foreground mb-2">{(campaignError as any)?.status === 404 ? "Campaign Not Found" : "Campaign unavailable"}</h1>
+               <p className="text-muted-foreground/70">Unable to load campaign data for trend analysis.</p>
++              {(campaignError as any)?.status !== 404 && <Button variant="outline" className="mt-3" onClick={retryTrendReads}>Retry</Button>}
+             </div>
+           </main>
+         </div>
+@@ -1440,13 +1502,18 @@ export default function TrendAnalysis() {
+   const trendInitialLoadFailed = Boolean(
+     (outcomeTotalsError && !outcomeTotals)
+     || (trendAnalysisError && !trendAnalysisResponse)
++    || (trendKpisError && !kpis)
++    || (trendFinancialComparisonError && !trendFinancialComparison)
++    || (savedRevenueEnabled && savedRevenueError && !savedRevenueHistory)
+     || (usesCumulativeGA4Consumer && trendGA4ConnectionsError && !trendGA4ConnectionsResponse)
+     || (usesCumulativeGA4Consumer && trendGA4DailyError && !ga4Daily),
+   );
+   const trendRetainedRefreshFailed = Boolean(
+-    (outcomeTotalsError && outcomeTotals)
++    campaignError || (outcomeTotalsError && outcomeTotals)
+     || (trendAnalysisError && trendAnalysisResponse)
+     || (trendFinancialComparisonError && trendFinancialComparison)
++    || (trendKpisError && kpis)
++    || (savedRevenueEnabled && savedRevenueError && savedRevenueHistory)
+     || (usesCumulativeGA4Consumer && trendGA4ConnectionsError && trendGA4ConnectionsResponse)
+     || (usesCumulativeGA4Consumer && trendGA4DailyError && ga4Daily),
+   );
+@@ -1541,6 +1608,7 @@ export default function TrendAnalysis() {
+                           ? "Showing the latest available Trend values. Latest reporting-date coverage or a background refresh could not be verified."
+                           : "Available values remain shown; failed inputs and dependent sections are withheld."}
+                       </p>
++                      <Button variant="outline" className="mt-2" onClick={retryTrendReads}>Retry</Button>
+                     </div>
+                   </CardContent>
+                 </Card>
+@@ -1565,6 +1633,7 @@ export default function TrendAnalysis() {
+                     <p className="text-sm text-muted-foreground/70">
+                       Current source data could not be loaded. This is not being treated as an empty campaign; reload or try again shortly.
+                     </p>
++                    <Button variant="outline" className="mt-3" onClick={retryTrendReads}>Retry</Button>
+                   </CardContent>
+                 </Card>
+               ) : trendConsumerMode === "unavailable" ? (
+@@ -1593,7 +1662,7 @@ export default function TrendAnalysis() {
+                   {authoritativeHeadlineCurrent ? <>
+                   <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+                       {[
+-                        { label: 'Revenue', value: authoritativeHeadlineCurrent.revenue === null ? null : fmtHeadlineCurrency(authoritativeHeadlineCurrent.revenue), change: headlineComparison.revenue, comparisonPending: !trendFinancialComparisonFetched },
++                        { label: 'Revenue', value: authoritativeHeadlineCurrent.revenue === null ? null : fmtHeadlineCurrency(authoritativeHeadlineCurrent.revenue), change: headlineComparison.revenue, comparisonPending: !trendFinancialComparisonFetched || savedRevenueEnabled && !savedRevenueFetched },
+                         { label: 'Spend', value: authoritativeHeadlineCurrent.spend === null ? null : fmtHeadlineCurrency(authoritativeHeadlineCurrent.spend), change: headlineComparison.spend, invertColor: true, comparisonPending: !trendFinancialComparisonFetched },
+                         { label: 'ROAS', value: authoritativeHeadlineCurrent.roas === null ? null : `${formatRoasRatio(authoritativeHeadlineCurrent.roas)}x`, change: headlineComparison.roas, comparisonPending: !trendFinancialComparisonFetched },
+                         { ...(authoritativeHeadlineEfficiencyCards.find((card) => card.key === "roi") || { label: 'ROI', value: null, change: null }), comparisonPending: !trendFinancialComparisonFetched },
+@@ -1618,13 +1687,18 @@ export default function TrendAnalysis() {
+                             : "text-muted-foreground";
+                         const countKey = ({ Conversions: "conversions", Sessions: "sessions", Users: "users" } as Record<string, string>)[card.label];
+                         const rateKey = ({ CVR: "cvr", "Engagement Rate": "engagementRate", CTR: "ctr" } as Record<string, string>)[card.label];
+-                        const comparisonKey = countKey || rateKey;
++                        const financialKey = ({ Revenue: "revenue", Spend: "spend", ROAS: "roas", ROI: "roi", CPA: "cpa", CPC: "cpc", CPM: "cpm" } as Record<string, string>)[card.label];
++                        const comparisonKey = countKey || rateKey || financialKey;
+                         const cumulativeComparison = usesCumulativeGA4Consumer && comparisonKey && trendComparisonDate
++                          && Number.isFinite(authoritativeHeadlineCurrent[comparisonKey as keyof typeof authoritativeHeadlineCurrent])
++                          && Number.isFinite(overviewTrendData.previous?.[comparisonKey])
++                          && (!financialKey || overviewTrendData.previous[comparisonKey] === 0)
+                           ? formatTrendComparison({
+                               current: Number(authoritativeHeadlineCurrent[comparisonKey as keyof typeof authoritativeHeadlineCurrent]),
+                               previous: Number(overviewTrendData.previous?.[comparisonKey]),
+                               comparisonDate: trendComparisonDate,
+-                              kind: rateKey ? "rate" : "count",
++                              kind: rateKey || card.label === "ROI" ? "rate" : card.label === "ROAS" ? "ratio" : financialKey ? "currency" : "count",
++                              currency: campaignCurrency,
+                             })
+                           : null;
+                         return (
+@@ -1634,7 +1708,7 @@ export default function TrendAnalysis() {
+                               <div className="text-xl font-bold text-foreground">{schedulerFinancialUnavailable ? "Unavailable" : card.value}</div>
+                               <div className="min-h-[5rem]">
+                               {schedulerFinancialUnavailable && (
+-                                <div className="text-xs text-muted-foreground mt-1">Waiting for daily scheduler</div>
++                                <div className="text-xs text-muted-foreground mt-1">{performanceSummary?.totals?.[financialKey]?.unavailableReasons?.join("; ") || "Verified financial inputs are unavailable"}</div>
+                               )}
+                               {!schedulerFinancialUnavailable && overviewTrendData.hasPrevious && typeof card.change === "number" && (
+                                 cumulativeComparison ? (
+@@ -1695,6 +1769,9 @@ export default function TrendAnalysis() {
+                       <button
+                         key={s.key}
+                         onClick={() => toggleSeries(s.key)}
++                        disabled={overviewVisibleSeries.has(s.key) && overviewVisibleSeries.size === 1}
++                        aria-pressed={overviewVisibleSeries.has(s.key)}
++                        title={overviewVisibleSeries.has(s.key) && overviewVisibleSeries.size === 1 ? "Keep at least one metric selected" : undefined}
+                         className={`px-3 py-1 text-xs rounded-full border transition-colors ${
+                           overviewVisibleSeries.has(s.key)
+                             ? 'text-white border-transparent'
+
+diff --git a/client/src/lib/trend-analysis-cumulative.ts b/client/src/lib/trend-analysis-cumulative.ts
+index d7311d1d..430dbf5c 100644
+--- a/client/src/lib/trend-analysis-cumulative.ts
++++ b/client/src/lib/trend-analysis-cumulative.ts
+@@ -3,6 +3,52 @@ const ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+ const hasNonNegativeMetric = (value: any) => value !== null && typeof value !== "undefined" && value !== ""
+   && Number.isFinite(Number(value)) && Number(value) >= 0;
+ 
++export const isValidTrendDate = (value: unknown): value is string => {
++  if (typeof value !== "string" || !ISO_DATE_PATTERN.test(value)) return false;
++  const date = new Date(`${value}T00:00:00.000Z`);
++  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
++};
++
++export const validateTrendAggregateResponse = (data: any, campaignId: string, dateRange: string) => {
++  const aggregate = data?.trendAnalysis;
++  if (data?.success !== true || aggregate?.campaignId !== campaignId || aggregate?.dateRange !== dateRange
++    || aggregate?.version !== "trend_analysis_aggregate_v1" || !isValidTrendDate(aggregate.startDate)
++    || !isValidTrendDate(aggregate.endDate) || aggregate.startDate > aggregate.endDate
++    || !Array.isArray(aggregate.dailyTotals) || !Array.isArray(aggregate.sources)
++    || aggregate.sources.some((source: any) => !source || typeof source.id !== "string" || !Array.isArray(source.includedMetrics))
++    || aggregate.dailyTotals.some((row: any) => !isValidTrendDate(row?.date) || !row.metrics || typeof row.metrics !== "object" || Array.isArray(row.metrics)
++      || row.date < aggregate.startDate || row.date > aggregate.endDate
++      || Object.values(row.metrics).some(value => value != null && (typeof value !== "number" || !Number.isFinite(value))))
++    || new Set(aggregate.dailyTotals.map((row: any) => row.date)).size !== aggregate.dailyTotals.length) {
++    throw new Error("Trend history could not be verified. Please retry.");
++  }
++  return data;
++};
++
++export const resolveSavedTrendNativeRevenue = (response: any, args: {
++  campaignId: string; propertyId: string; comparisonDate: string; currency: string; outcomeTotals: any;
++}): number | null => {
++  const { campaignId, propertyId, comparisonDate, currency, outcomeTotals } = args;
++  const summary = outcomeTotals?.performanceSummary, window = summary?.currentValueWindow;
++  const inputs = outcomeTotals?.financialInputs?.revenue;
++  const native = Array.isArray(inputs) && inputs.length === 1 ? inputs[0] : null;
++  const mainSources = summary?.sources?.filter((source: any) => source?.connected === true && source.category !== "financial");
++  if (summary?.campaignId !== campaignId || mainSources?.length !== 1 || mainSources[0]?.id !== "ga4"
++    || native?.id !== "ga4_native_revenue" || native.campaignId !== campaignId || native.currency !== currency
++    || native.currencyVerified !== true || native.scopeMode !== "campaign_to_date"
++    || native.startDate !== window?.startDate || native.endDate !== window?.dataThroughDate
++    || summary?.totals?.revenue?.available !== true
++    || response?.success !== true || response.validationReadOnly !== true || response.propertyId !== propertyId
++    || response.currencyCode !== currency || response.revenueMetric !== "totalRevenue"
++    || !isValidTrendDate(comparisonDate) || response.endDate !== comparisonDate
++    || response.startDate !== native.startDate || comparisonDate < native.startDate || comparisonDate >= native.endDate
++    || response.historyBasis?.endDate !== native.endDate
++    || [native.value, response.totals?.revenue, response.historyBasis?.revenue].some(value => typeof value !== "number" || !Number.isFinite(value))
++    || Math.abs(response.historyBasis.revenue - native.value) >= 0.005
++    || Math.abs(Number(summary.totals.revenue.value) - native.value) >= 0.005) return null;
++  return response.totals.revenue;
++};
++
+ export type TrendConsumerMode = "pending" | "unavailable" | "cumulative_ga4" | "aggregate";
+ 
+ export type TrendAnomaly = {
+@@ -80,11 +126,12 @@ export const formatTrendComparison = (args: {
+   current: number;
+   previous: number;
+   comparisonDate: string;
+-  kind: "count" | "rate";
++  kind: "count" | "rate" | "currency" | "ratio";
++  currency?: string;
+ }) => {
+   const { current, previous, comparisonDate, kind } = args;
+-  if (!ISO_DATE_PATTERN.test(comparisonDate) || !Number.isFinite(current)
+-    || !Number.isFinite(previous) || previous <= 0) return null;
++  if (!isValidTrendDate(comparisonDate) || !Number.isFinite(current)
++    || !Number.isFinite(previous) || previous < 0) return null;
+   const dateLabel = new Intl.DateTimeFormat("en-US", {
+     month: "short",
+     day: "numeric",
+@@ -95,16 +142,20 @@ export const formatTrendComparison = (args: {
+   const sign = delta > 0 ? "+" : "";
+   const context = `vs ${dateLabel}`;
+   if (kind === "rate") return { value: `${sign}${delta.toFixed(2)} percentage points`, context };
++  const deltaLabel = kind === "currency"
++    ? new Intl.NumberFormat("en-US", { style: "currency", currency: args.currency || "USD" }).format(delta)
++    : kind === "ratio" ? `${delta.toFixed(2)}x` : formatExactTrendCount(delta);
++  if (previous === 0) return { value: `${sign}${deltaLabel}`, context };
+   const change = ((current - previous) / previous) * 100;
+   return {
+-    value: `${sign}${formatExactTrendCount(delta)} (${change >= 0 ? "+" : ""}${change.toFixed(1)}%)`,
++    value: `${sign}${deltaLabel} (${change >= 0 ? "+" : ""}${change.toFixed(1)}%)`,
+     context,
+   };
+ };
+ 
+ export const filterTrendRowsToCalendarWindow = (rows: any[], dataThroughDate: string, days: number, minimumDate = "") => {
+-  if (!ISO_DATE_PATTERN.test(dataThroughDate) || !Number.isInteger(days) || days < 1
+-    || (minimumDate && !ISO_DATE_PATTERN.test(minimumDate))) return [];
++  if (!isValidTrendDate(dataThroughDate) || !Number.isInteger(days) || days < 1
++    || (minimumDate && !isValidTrendDate(minimumDate))) return [];
+   const start = new Date(`${dataThroughDate}T00:00:00.000Z`);
+   start.setUTCDate(start.getUTCDate() - (days - 1));
+   const requestedStartDate = start.toISOString().slice(0, 10);
+@@ -112,13 +163,13 @@ export const filterTrendRowsToCalendarWindow = (rows: any[], dataThroughDate: st
+   const startDate = requestedStartDate;
+   return (Array.isArray(rows) ? rows : []).filter((row) => {
+     const date = String(row?.date || "").slice(0, 10);
+-    return ISO_DATE_PATTERN.test(date) && date >= startDate && date <= dataThroughDate;
++    return isValidTrendDate(date) && date >= startDate && date <= dataThroughDate;
+   });
+ };
+ 
+ export const expandTrendRowsToCalendarWindow = (rows: any[], dataThroughDate: string, days: number, minimumDate = "") => {
+-  if (!ISO_DATE_PATTERN.test(dataThroughDate) || !Number.isInteger(days) || days < 1
+-    || (minimumDate && !ISO_DATE_PATTERN.test(minimumDate))) return [];
++  if (!isValidTrendDate(dataThroughDate) || !Number.isInteger(days) || days < 1
++    || (minimumDate && !isValidTrendDate(minimumDate))) return [];
+   const filteredRows = filterTrendRowsToCalendarWindow(rows, dataThroughDate, days, minimumDate);
+   const end = new Date(`${dataThroughDate}T00:00:00.000Z`);
+   const start = new Date(end);

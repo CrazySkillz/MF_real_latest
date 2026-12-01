@@ -7092,7 +7092,7 @@ export default function GA4Metrics() {
             <>
               {/* Charts and Detailed Analytics */}
               <Tabs value={ga4ConnectionUsable ? activeTab : "overview"} onValueChange={handleActiveTabChange} className="space-y-6">
-                <TabsList className={ga4ConnectionUsable ? "grid w-full grid-cols-2 md:grid-cols-3 lg:grid-cols-7" : "grid w-full grid-cols-1"}>
+                <TabsList className={ga4ConnectionUsable ? "grid h-auto w-full grid-cols-2 items-stretch gap-2 md:grid-cols-3 lg:grid-cols-6 [&>button]:min-w-0 [&>button]:whitespace-normal" : "grid w-full grid-cols-1"}>
                   <TabsTrigger value="overview">Overview</TabsTrigger>
                   {ga4ConnectionUsable && (
                     <>

@@ -206,7 +206,9 @@ describe("scheduled report email regression guard", () => {
     expect(adsSection).toContain("const nativeRevenue = Number(Number(row?.revenue || 0).toFixed(2));");
     expect(adsSection).toContain("payload.adComparisonBreakdownAgg");
     expect(adsSection).toContain("Top Campaigns by ${metricLabels[selectedMetric]}");
-    expect(adsSection).toContain("Campaigns Compared");
+    expect(adsSection).not.toContain("Campaigns Compared");
+    expect(adsSection).toContain("unitsSoldRankings");
+    expect(adsSection).toContain("payload.adComparisonNativeCampaignRevenueRows");
     expect(adsSection).toContain("payload.adComparisonRevenueDisplaySources.filter");
     expect(adsSection).toContain("GA4 Revenue (Imported to Date)");
     expect(adsSection).toContain("const allCampaignRows = rows.map");

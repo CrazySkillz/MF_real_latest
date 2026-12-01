@@ -372,10 +372,10 @@ describe("Shopify downstream value/content regression guard", () => {
     expect(text).toContain("HIGHEST CONVERSION RATE");
     expect(text).toContain("LOWEST CONVERSION RATE");
     expect(text).toContain("Top Campaigns by Sessions");
-    expect(text).toContain("TOTAL SESSIONS");
-    expect(text).toContain("CAMPAIGNS COMPARED");
+    expect(text).toContain("LOWEST REVENUE");
+    expect(text).not.toContain("CAMPAIGNS COMPARED");
     expect(text).toContain("USERS");
-    expect(text).toContain("145");
+    expect(pdfTextCalls.slice(pdfTextCalls.indexOf("All Campaigns"))).toEqual(expect.arrayContaining(["55", "43", "40", "7"]));
     expect(text).not.toContain("GA4 REVENUE (30 DAYS)");
     expect(storageMock.getGA4DailyMetrics).toHaveBeenCalledWith(campaign.id, "properties/123", "2026-07-02", "2026-07-04");
     expect(storageMock.getGA4OverviewSnapshot).toHaveBeenCalledTimes(2);
@@ -426,10 +426,10 @@ describe("Shopify downstream value/content regression guard", () => {
 
     const text = pdfTextCalls.join("\n");
     expect(text).toContain("Top Campaigns by Conversion Rate");
-    expect(text).toContain("OVERALL CONVERSION RATE");
-    expect(text).toContain("9.8%");
-    expect(text).toContain("CAMPAIGNS COMPARED");
-    expect(text).toContain("11");
+    expect(text).not.toContain("OVERALL CONVERSION RATE");
+    expect(text).toContain("50%");
+    expect(text).not.toContain("CAMPAIGNS COMPARED");
+    expect(pdfTextCalls.filter(value => /^gamma-\d+$/.test(value))).toHaveLength(8);
     expect(text).not.toContain("gamma-9");
     expect(text).not.toContain("alpha");
     expect(pdfTextCalls.indexOf("Beta")).toBeLessThan(pdfTextCalls.indexOf("Alpha"));
@@ -473,8 +473,8 @@ describe("Shopify downstream value/content regression guard", () => {
     expect(allCampaignsIndex).toBeGreaterThan(-1);
     expect(pdfTextCalls.slice(0, allCampaignsIndex)).not.toContain("alpha");
     expect(pdfTextCalls.slice(allCampaignsIndex)).toEqual(expect.arrayContaining(["Alpha", "alpha", "Beta"]));
-    expect(pdfTextCalls).toContain("CAMPAIGNS COMPARED");
-    expect(pdfTextCalls).toContain("2");
+    expect(pdfTextCalls).not.toContain("CAMPAIGNS COMPARED");
+    expect(pdfTextCalls.slice(0, allCampaignsIndex).filter(value => ["Alpha", "Beta"].includes(value))).toHaveLength(2);
   });
 
   it("fails a scheduled Ad Comparison report closed before provider work without saved campaign scope", async () => {
@@ -497,7 +497,7 @@ describe("Shopify downstream value/content regression guard", () => {
     expect(ga4ServiceMock.getAcquisitionBreakdown).not.toHaveBeenCalled();
   });
 
-  it("renders every saved Ad Comparison metric with matching ordering, total, and label", async () => {
+  it("renders every saved Ad Comparison metric with matching ordering, campaign value, and label", async () => {
     storageMock.getCampaign.mockResolvedValue({
       ...campaign,
       ga4CampaignFilter: JSON.stringify(["Alpha", "Beta"]),
@@ -510,11 +510,11 @@ describe("Shopify downstream value/content regression guard", () => {
       totals: { revenue: 105 },
     });
     const cases = [
-      { metric: "sessions", label: "Sessions", summary: "TOTAL SESSIONS", total: "30", first: "Beta" },
-      { metric: "users", label: "Users", summary: "TOTAL USERS", total: "150", first: "Alpha" },
-      { metric: "conversions", label: "Conversions", summary: "TOTAL CONVERSIONS", total: "6", first: "Beta" },
-      { metric: "revenue", label: "Revenue", summary: "CAMPAIGN BREAKDOWN REVENUE", total: "USD 105.00", first: "Beta" },
-      { metric: "conversionRate", label: "Conversion Rate", summary: "OVERALL CONVERSION RATE", total: "20%", first: "Beta" },
+      { metric: "sessions", label: "Sessions", value: "20", first: "Beta" },
+      { metric: "users", label: "Users", value: "100", first: "Alpha" },
+      { metric: "conversions", label: "Conversions", value: "5", first: "Beta" },
+      { metric: "revenue", label: "Revenue", value: "USD 100.00", first: "Beta" },
+      { metric: "conversionRate", label: "Conversion Rate", value: "25%", first: "Beta" },
     ];
 
     for (const expected of cases) {
@@ -540,8 +540,8 @@ describe("Shopify downstream value/content regression guard", () => {
       });
 
       expect(pdfTextCalls).toContain(`Top Campaigns by ${expected.label}`);
-      expect(pdfTextCalls).toContain(expected.summary);
-      expect(pdfTextCalls).toContain(expected.total);
+      expect(pdfTextCalls).toContain(expected.value);
+      expect(pdfTextCalls).not.toContain("CAMPAIGNS COMPARED");
       const other = expected.first === "Alpha" ? "Beta" : "Alpha";
       expect(pdfTextCalls.indexOf(expected.first)).toBeLessThan(pdfTextCalls.indexOf(other));
       if (expected.metric === "users") {
@@ -571,8 +571,8 @@ describe("Shopify downstream value/content regression guard", () => {
       reportName: "Overview chart parity", windowStart: "2026-06-01", windowEnd: "2026-07-04", campaignName: campaign.name,
     });
 
-    expect(pdfTextCalls).toContain("CAMPAIGN BREAKDOWN REVENUE");
-    expect(pdfTextCalls).toContain("USD 305.00");
+    expect(pdfTextCalls).toContain("USD 205.00 revenue");
+    expect(pdfTextCalls).toContain("USD 205.00");
     expect(pdfTextCalls[pdfTextCalls.indexOf("HIGHEST REVENUE") + 1]).toBe("Alpha");
     expect(pdfTextCalls[pdfTextCalls.indexOf("HIGHEST CONVERSION RATE") + 1]).toBe("Beta");
     expect(pdfTextCalls).toContain("25.00% - 20 sessions");

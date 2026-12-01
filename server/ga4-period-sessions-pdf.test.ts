@@ -37,7 +37,8 @@ describe('actual PDFs using real GA4 period totals',()=>{
   expect(inputs.summary.revenue).toBeCloseTo(114314.60, 8); // Daily facts retain their existing precision.
   expect(inputs.financial.revenue).toBe(114314.62);
   expect(inputs.campaignRows[0].conversionRate).toBe(breakdown.meta.distinctUsers.campaigns[0].sessionKeyEventRate * 100);
-  expect(pdf!.toString('latin1')).toContain('4,472');
+  if (reportType !== 'ads') expect(pdf!.toString('latin1')).toContain('4,472');
+  else expect(pdf!.toString('latin1')).toContain('HIGHEST CONVERSION RATE');
   expect(pdf!.toString('latin1')).not.toContain('(4,497)');
   expect(globalThis.fetch).not.toHaveBeenCalled();
  });

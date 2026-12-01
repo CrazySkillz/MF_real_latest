@@ -199,9 +199,9 @@ describe('GA4 Ad Comparison accumulation window', () => {
     for (const pdfScope of [browserPdfScope, scheduledPdfScope]) {
       expect(pdfScope).toContain('slice(0, 10)');
       expect(pdfScope).toContain(pdfScope === browserPdfScope ? 'overviewSummaryTotals.conversionRate ?? Number.NaN' : 'payload.breakdownTotals.conversionRate ?? Number.NaN');
-      expect(pdfScope).toContain('Campaign Breakdown Revenue');
-      expect(pdfScope).toContain('Overall Conversion Rate');
-      expect(pdfScope).toContain('Campaigns Compared');
+      expect(pdfScope).not.toContain('Campaigns Compared');
+      expect(pdfScope).toContain('selectGA4AdComparisonLeaderCards');
+      expect(pdfScope).toContain(pdfScope === browserPdfScope ? 'selectGA4UnitsSoldCards' : 'payload.unitsSoldRankings');
       expect(pdfScope).toContain('Users are distinct within each campaign and period; campaign counts can overlap.');
       expect(pdfScope).toContain('chartSummaryByCampaign');
     }

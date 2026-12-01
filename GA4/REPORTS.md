@@ -1,5 +1,7 @@
 # GA4 Reports
 
+December 1, 2026 repair: browser and scheduled exports now use the complete saved imported history for Insights and Landing Pages, include verified quantity rankings and reconciled per-campaign native revenue, preserve zero/missing-history distinctions, and describe the actual reporting mode. Saved report rows are validated before rendering. GA4 report create/update requests use the existing campaign/platform transaction lock to enforce the active-library and scheduled-report limits, including concurrent requests. See [repair evidence and remaining limits](../docs/fixes/GA4_REPORTS_REPAIR_2026-12-01.md). This repair does not certify actual email delivery or every configured-target/source lifecycle.
+
 Users definition update (local, pending release): new reports use native GA4 `totalUsers` for their exact date and campaign scope. Event and landing-page users retain their row scope. Missing native counts are unavailable; historical reports retain their original figures and are not re-certified. See [implementation and release status](../docs/fixes/ga4-distinct-users.md).
 
 ## Purpose

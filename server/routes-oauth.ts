@@ -29695,7 +29695,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
             });
           }
         } catch (error) {
-          if (String(platformType || "").trim().toLowerCase() === "campaign_deepdive") {
+          if (["campaign_deepdive", "google_analytics"].includes(String(platformType || "").trim().toLowerCase())) {
             console.error("Campaign DeepDive report limit check error:", error);
             return res.status(503).json({
               success: false,
@@ -29794,11 +29794,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       const validated = insertLinkedInReportSchema.parse(requestData);
       let report;
-      if (normalizedPlatformType === "campaign_deepdive") {
+      if (normalizedPlatformType === "campaign_deepdive" || normalizedPlatformType === "google_analytics") {
         const result = await storage.createCampaignDeepDivePlatformReport(validated, {
           maxActiveReports: MAX_ACTIVE_REPORTS_PER_CAMPAIGN,
           maxScheduledActiveReports: MAX_SCHEDULED_ACTIVE_REPORTS_PER_CAMPAIGN,
-        });
+        }, normalizedPlatformType);
         if (result.limitCode === "REPORT_LIMIT_REACHED") {
           return res.status(400).json({ success: false, message: `Report limit reached (${MAX_ACTIVE_REPORTS_PER_CAMPAIGN}). Archive older reports to keep the library clean.`, code: result.limitCode });
         }
@@ -29926,11 +29926,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
       delete validated.platformType;
 
       let report;
-      if (normalizedPlatformType === "campaign_deepdive") {
+      if (normalizedPlatformType === "campaign_deepdive" || normalizedPlatformType === "google_analytics") {
         const result = await storage.updateCampaignDeepDivePlatformReport(reportId, String((existing as any).campaignId || ""), validated, {
           maxActiveReports: MAX_ACTIVE_REPORTS_PER_CAMPAIGN,
           maxScheduledActiveReports: MAX_SCHEDULED_ACTIVE_REPORTS_PER_CAMPAIGN,
-        });
+        }, normalizedPlatformType);
         if (result.limitCode === "REPORT_LIMIT_REACHED") {
           return res.status(400).json({ success: false, message: `Report limit reached (${MAX_ACTIVE_REPORTS_PER_CAMPAIGN}). Archive older reports to keep the library clean.`, code: result.limitCode });
         }

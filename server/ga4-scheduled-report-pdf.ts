@@ -1,10 +1,10 @@
-import { buildGA4InsightsRollups, buildGA4InsightsHistoryScopeMarker, filterGA4InsightsHistoryByScope, countGA4InsightsConsecutiveDays, filterGA4InsightsBreakdownRowsToImportedDates, selectUniqueLowestGA4InsightsConversionRateChannel, addGA4InsightsDateDays } from "../shared/ga4-insights";
+import { buildGA4InsightsRollups, buildGA4InsightsDeclineRecommendation, getGA4InsightsSessionConversionRate, buildGA4InsightsHistoryScopeMarker, filterGA4InsightsHistoryByScope, countGA4InsightsConsecutiveDays, filterGA4InsightsBreakdownRowsToImportedDates, selectUniqueLowestGA4InsightsConversionRateChannel, addGA4InsightsDateDays } from "../shared/ga4-insights";
 import { conversionCreditsMatch, computeProgress, formatRoasRatio } from "../shared/metric-math";
 import { ga4Service } from "./analytics";
 import { storage } from "./storage";
 import { GA4_OVERVIEW_LEGACY_IMPORT_START_DATE, getGA4ReportingWindowMode, getGA4ReportingDateWindow as getReportingDateWindow, resolveGA4ImportToDateWindow } from "./utils/reporting-timezone";
 import { computeCpa, computeRoiPercent, normalizeRateToPercent, formatPct as formatMetricPct, formatConversionCredit } from "../shared/metric-math";
-import { formatGA4AdComparisonCardPct, selectGA4AdComparisonLeaderCards } from "../shared/ga4-ad-comparison-cards";
+import { formatGA4AdComparisonCardPct, selectGA4AdComparisonLeaderCards, selectGA4UnitsSoldCards } from "../shared/ga4-ad-comparison-cards";
 import { ga4ProvisionalNotice, normalizeGA4CampaignAllocationKey, selectGA4FinancialTotalsSource } from "../shared/ga4-financial-source";
 import { getGA4DistinctUsers, getGA4PeriodTraffic, mergeGA4OverviewCampaignRevenueRows, summarizeGA4TrafficRows } from "../shared/ga4-traffic-window";
 import { resolveExactGA4CampaignBreakdownRevenue, roundGA4CampaignRevenueForDisplay } from "../shared/ga4-campaign-breakdown";
@@ -312,7 +312,7 @@ const buildInsightsItems = (payload: any) => {
   if (payload.financialSpendAvailable === false) {
     items.push({ severity: "high", title: "Spend is not connected",
       description: "Spend is not configured for this campaign, so ROI/ROAS/CPA and spend-based KPIs/Benchmarks are blocked until a spend source is added.",
-      recommendation: "Import spend to enable spend-based executive metrics.", category: "finance", dataBasis: "Connected-source revenue/spend totals", confidence: "High" });
+      recommendation: "Import spend to enable spend-based executive metrics.", category: "setup", dataBasis: "Source configuration", confidence: "High" });
   }
   if (financialRevenue < 0 || (payload.financialSpendAvailable && financialSpend < 0)) {
     for (const [name, value] of [["revenue", financialRevenue], ["spend", payload.financialSpendAvailable ? financialSpend : 0]] as const) {
@@ -351,9 +351,8 @@ const buildInsightsItems = (payload: any) => {
       recommendation: "Check the conversion funnel, traffic mix, revenue source, and campaign filter before treating ROAS as a performance diagnosis.",
       category: "finance", dataBasis: "Connected-source revenue/spend totals", confidence: "High" });
   }
-  const trend = (severity: "high" | "medium" | "positive" | "info", title: string, description: string) => items.push({
-    severity, title, description, category: "trends", dataBasis: "GA4 completed daily history", confidence: "Medium",
-    recommendation: "Verify the daily import and compare traffic sources and conversion paths before changing campaign delivery.",
+  const trend = (severity: "high" | "medium" | "positive" | "info", title: string, description: string, recommendation = "Verify the daily import and compare traffic sources and conversion paths before changing campaign delivery.") => items.push({
+    severity, title, description, category: "trends", dataBasis: ga4ProvisionalNotice(payload.reportingMode) ? "GA4 recorded daily history; missing dates are unavailable" : "GA4 recorded completed daily history; missing dates are unavailable", confidence: "Medium", recommendation,
   });
   const sevenDayComparisonReady = rollups.last7.complete && rollups.prior7.complete;
   const shortComparisonReady = rollups.last3.complete && rollups.prior3.complete;
@@ -361,21 +360,25 @@ const buildInsightsItems = (payload: any) => {
     const days = sevenDayComparisonReady ? 7 : 3;
     const current = sevenDayComparisonReady ? rollups.last7 : rollups.last3;
     const prior = sevenDayComparisonReady ? rollups.prior7 : rollups.prior3;
+    const currentRate = getGA4InsightsSessionConversionRate(payload.insightsNativeWindows, current);
+    const priorRate = getGA4InsightsSessionConversionRate(payload.insightsNativeWindows, prior);
+    const rateDelta = currentRate !== null && priorRate !== null && priorRate > 0 ? (currentRate - priorRate) / priorRate * 100 : null;
     const suffix = sevenDayComparisonReady ? "week-over-week" : "(3-day comparison)";
     const delta = (key: string) => prior[key] > 0 ? ((current[key] - prior[key]) / prior[key]) * 100 : 0;
-    if (current.sessions > 0 && prior.sessions > 0 && prior.cr > 0 && delta("cr") <= (sevenDayComparisonReady ? -15 : -25)) {
-      trend(sevenDayComparisonReady ? "high" : "medium", `Conversion rate dropped ${Math.abs(delta("cr")).toFixed(1)}% ${suffix}`,
-        `Last ${days}d ${Number(current.cr).toFixed(2)}% vs prior ${days}d ${Number(prior.cr).toFixed(2)}%.`);
+    if (current.sessions > 0 && prior.sessions > 0 && rateDelta !== null && rateDelta <= (sevenDayComparisonReady ? -15 : -25)) {
+      trend(sevenDayComparisonReady ? "high" : "medium", `Conversion rate dropped ${Math.abs(rateDelta!).toFixed(1)}% ${suffix}`,
+        `Last ${days}d ${Number(currentRate).toFixed(2)}% vs prior ${days}d ${Number(priorRate).toFixed(2)}% (GA4 session conversion rate).`);
     }
     if (current.sessions > 0 && prior.sessions > 0 && prior.pvps > 0 && delta("pvps") <= (sevenDayComparisonReady ? -20 : -30)) {
       trend(sevenDayComparisonReady ? "medium" : "info", `Engagement depth decreased ${Math.abs(delta("pvps")).toFixed(1)}% ${suffix}`,
         `Pageviews/session last ${days}d ${Number(current.pvps).toFixed(2)} vs prior ${days}d ${Number(prior.pvps).toFixed(2)}.`);
     }
     const correlatedVolumeDrop = !sevenDayComparisonReady && prior.sessions > 0 && delta("sessions") <= -30 &&
-      prior.revenue > 0 && delta("revenue") <= -35 && prior.conversions > 0 && delta("conversions") <= -30 && current.cr >= prior.cr;
+      prior.revenue > 0 && delta("revenue") <= -35 && prior.conversions > 0 && delta("conversions") <= -30 && currentRate !== null && priorRate !== null && currentRate >= priorRate;
     if (correlatedVolumeDrop) {
       trend("medium", "Traffic and revenue fell in the latest 3 days",
-        `${current.startDate} to ${current.endDate}: ${payload.formatNumber(current.sessions)} sessions, ${formatConversionCredit(current.conversions)} conversions, ${payload.formatMoney(current.revenue)} native GA4 revenue. Prior ${prior.startDate} to ${prior.endDate}: ${payload.formatNumber(prior.sessions)} sessions, ${formatConversionCredit(prior.conversions)} conversions, ${payload.formatMoney(prior.revenue)} native GA4 revenue. Conversion rate was ${Number(current.cr).toFixed(2)}% vs ${Number(prior.cr).toFixed(2)}%.`);
+        `${current.startDate} to ${current.endDate}: ${payload.formatNumber(current.sessions)} sessions, ${formatConversionCredit(current.conversions)} conversions, ${payload.formatMoney(current.revenue)} native GA4 revenue. Prior ${prior.startDate} to ${prior.endDate}: ${payload.formatNumber(prior.sessions)} sessions, ${formatConversionCredit(prior.conversions)} conversions, ${payload.formatMoney(prior.revenue)} native GA4 revenue. Conversion rate was ${Number(currentRate).toFixed(2)}% vs ${Number(priorRate).toFixed(2)}%.`,
+        buildGA4InsightsDeclineRecommendation("sessions", payload.dailyRows, current, prior, payload.insightsNativeWindows));
     }
     for (const [key, label, threshold, shortThreshold, format] of [
       ["sessions", "Sessions", -20, -30, payload.formatNumber],
@@ -384,7 +387,8 @@ const buildInsightsItems = (payload: any) => {
     ] as const) {
       if (!correlatedVolumeDrop && prior[key] > 0 && delta(key) <= (sevenDayComparisonReady ? threshold : shortThreshold)) {
         trend(sevenDayComparisonReady ? "high" : "medium", `${label} dropped ${Math.abs(delta(key)).toFixed(1)}% ${suffix}`,
-          `Last ${days}d: ${format(current[key])} vs prior ${days}d: ${format(prior[key])}.`);
+          `Last ${days}d: ${format(current[key])} vs prior ${days}d: ${format(prior[key])}.`,
+          buildGA4InsightsDeclineRecommendation(key, payload.dailyRows, current, prior, payload.insightsNativeWindows));
       }
     }
     for (const [key, label, threshold, minimum, format] of [
@@ -600,7 +604,7 @@ async function buildGA4ReportPayload(report: any) {
   const spendSourceStartDate = "1900-01-01";
   const importedRevenueStartDate = "1900-01-01";
   const importedRevenueEndDate = financialEndDate;
-  const dailyStart = reportingWindow.startDate;
+  const dailyStart = includesInsights ? reportCumulativeWindow.startDate : reportingWindow.startDate;
   let dailyEnd = reportingWindow.endDate;
   const overviewStartDate = reportCumulativeWindow.startDate;
   const useSavedOverview = importedCampaignNames.size > 0 && propertyId.toLowerCase() !== "yesop";
@@ -1093,12 +1097,8 @@ async function buildGA4ReportPayload(report: any) {
         Number(totals.reduce((sum: number, item: any) => sum + Number(item.revenue), 0).toFixed(2)) === Number(source.revenue) ? totals : []];
     })
   );
-  const created = new Date((campaign as any)?.createdAt || "");
-  const createdParts = Number.isFinite(created.getTime()) ? Object.fromEntries(new Intl.DateTimeFormat("en-US", {
-    timeZone: reportingWindow.reportingTimeZone, year: "numeric", month: "2-digit", day: "2-digit",
-  }).formatToParts(created).map(part => [part.type, part.value])) : null;
-  const campaignHistoryStart = createdParts ? `${createdParts.year}-${createdParts.month}-${createdParts.day}` : "";
-  const insightsRollups = buildTrendRollups(dailyRows.filter((row: any) => campaignHistoryStart && String(row.date) >= campaignHistoryStart), reportingWindow.dataThroughDate);
+  // dailyRows is already scoped to the saved property import window, including recorded zeros.
+  const insightsRollups = buildTrendRollups(dailyRows, reportingWindow.dataThroughDate);
   const insightsKpiHistory = new Map<string, any[]>(), insightsBenchmarkHistory = new Map<string, any[]>();
   const insightsHistoryFailures: string[] = [];
   let insightsChannelAnalysis: any = null;
@@ -1184,6 +1184,10 @@ async function buildGA4ReportPayload(report: any) {
     campaignBreakdownAgg,
     adComparisonBreakdownAgg,
     adComparisonNativeRevenue,
+    adComparisonNativeCampaignRevenueRows: useSavedOverview && Number(Array.from(unroundedNativeRevenue.values()).reduce((sum, value) => sum + value, 0).toFixed(2)) === adComparisonNativeRevenue
+      ? roundGA4CampaignRevenueForDisplay(campaignBreakdownAgg.map(row => ({ ...row, revenue: unroundedNativeRevenue.get(row.name.toLowerCase()) ?? row.revenue }))) : undefined,
+    unitsSoldRankings: useSavedOverview ? selectGA4UnitsSoldCards({ ...breakdown, propertyId: savedOverview.propertyId, startDate: savedOverview.windowStart, endDate: savedOverview.windowEnd },
+      { campaignId, propertyId, startDate: overviewStartDate, endDate: dailyEnd, campaignNames: adComparisonChartRows.map(row => row.name) }) : [],
     adComparisonChartRevenue,
     adComparisonChartRows,
     adComparisonWindow,
@@ -1191,6 +1195,7 @@ async function buildGA4ReportPayload(report: any) {
     sourceRevenueBreakdowns,
     adComparisonSourceRevenueBreakdowns,
     insightsRollups,
+    insightsNativeWindows: getGA4DistinctUsers(breakdown, overviewStartDate, dailyEnd) !== null ? (breakdown as any)?.meta?.distinctUsers?.windows || [] : [],
     insightsKpiHistory,
     insightsBenchmarkHistory,
     insightsHistoryFailures,
@@ -1550,7 +1555,7 @@ export async function buildGA4ScheduledPdfAttachment(_args: {
       addSimpleTable(
         "Landing Pages",
         ["LANDING PAGE", "SOURCE/MEDIUM", "SESSIONS", "USERS", "CONVERSIONS", "CONV. RATE"],
-        (payload.landingPages?.rows || []).slice(0, 20).map((row: any) => [
+        (payload.landingPages?.rows || []).map((row: any) => [
           String(row?.landingPage || "(not set)"),
           `${String(row?.source || "(not set)")}/${String(row?.medium || "(not set)")}`,
           Number(row?.sessions || 0).toLocaleString("en-US"),
@@ -1674,6 +1679,25 @@ export async function buildGA4ScheduledPdfAttachment(_args: {
         doc.setFontSize(6.5); doc.setFont("helvetica", "normal"); doc.setTextColor(...COLORS.textSec); doc.text(detail, x + 13, cardY + 20);
       });
       y += 60;
+      const unitRankings = payload.unitsSoldRankings || [];
+      if (unitRankings.length === 2) {
+        const names = unitRankings.map((ranking: any) => doc.splitTextToSize(ranking.names.join(", "), colW - 10) as string[]);
+        const cardH = 22 + Math.max(...names.map((lines: string[]) => lines.length)) * 4;
+        checkPage(cardH + 10);
+        unitRankings.forEach((ranking: any, index: number) => {
+          const x = MX + index * (colW + 4);
+          doc.setFillColor(...COLORS.white); doc.setDrawColor(...COLORS.cardBorder);
+          doc.roundedRect(x, y, colW, cardH, 3, 3, "FD");
+          doc.setFontSize(7); doc.setFont("helvetica", "bold"); doc.setTextColor(...COLORS.text);
+          doc.text(ranking.title, x + 5, y + 7);
+          doc.setFontSize(8); doc.setFont("helvetica", "normal");
+          doc.text(names[index], x + 5, y + 13);
+          doc.text(`${ranking.units} ${ranking.units === 1 ? "unit" : "units"} sold`, x + 5, y + cardH - 5);
+        });
+        y += cardH + 5;
+        doc.setFontSize(6.5); doc.setTextColor(...COLORS.textSec);
+        doc.text("GA4 items purchased - attributed by session campaign", MX + 4, y); y += 6;
+      }
     }
     if (includeTopCampaigns && sortedByMetric.length > 0) {
       if (selectedMetric === "users" && sortedByMetric.some(row => row.users == null || !Number.isFinite(row.users))) throw new Error("Distinct GA4 Users are unavailable for this report window");
@@ -1700,8 +1724,6 @@ export async function buildGA4ScheduledPdfAttachment(_args: {
       });
       doc.setFontSize(6.5); doc.setTextColor(...COLORS.textTert); doc.text(formatMetricValue(selectedMetric, maxValue), chartX + chartW, chartY + 1, { align: "right" });
       y += 58;
-      const summaryMetricLabel = selectedMetric === "revenue" ? "Campaign Breakdown Revenue" : selectedMetric === "conversionRate" ? "Overall Conversion Rate" : `Total ${metricLabels[selectedMetric]}`;
-      metricCards([[summaryMetricLabel, formatMetricValue(selectedMetric, totalMetric)], ["Campaigns Compared", String(sortedByMetric.length)]], 2, 18);
       if (selectedMetric === "users") {
         doc.setFontSize(6.5); doc.setFont("helvetica", "normal"); doc.setTextColor(...COLORS.textTert);
         doc.text("Users are distinct within each campaign and period; campaign counts can overlap.", MX, y);
@@ -1737,6 +1759,7 @@ export async function buildGA4ScheduledPdfAttachment(_args: {
       y += 4;
       const revenueBreakdownRows: { label: string; amount: string; bold?: boolean }[] = [
         { label: "GA4 Revenue (Imported to Date)", amount: formatMoney(payload.adComparisonNativeRevenue) },
+        ...(payload.adComparisonNativeCampaignRevenueRows || []).map((row: any) => ({ label: `GA4 - ${row.name}`, amount: formatMoney(row.revenue) })),
         ...payload.adComparisonRevenueDisplaySources.filter((source: any) => Number(source.revenue) !== 0).map((source: any) => (
             { label: String(source?.displayName || source?.sourceType || "Revenue"), amount: formatMoney(Number(source?.revenue)) }
           )),

@@ -110,9 +110,8 @@ it.each(["ads", "custom"].flatMap(reportType => [0, 10].map(sessions => ({ repor
       subsections: { overview: { summary: true, campaignBreakdown: true }, ads: { topCampaigns: true, summary: true } } }) },
     reportName: "Conversion parity", windowStart: "2026-09-01", windowEnd: "2026-09-15", campaignName: "Campaign" });
   expect(createReportPdfArtifact(pdf)?.verification?.inputs.comparisonRateDefinition).toBe("ga4_session_key_event_rate");
-  const summary = pdfText.findIndex(text => text.toUpperCase() === "OVERALL CONVERSION RATE");
-  expect(summary).toBeGreaterThan(-1);
-  expect(pdfText[summary + 1]).toBe(sessions ? "50%" : "0%");
+  expect(createReportPdfArtifact(pdf)?.verification?.inputs.summary.conversionRate).toBe(sessions ? 50 : 0);
+  expect(pdfText).toContain(sessions ? "50%" : "0%");
   expect(pdfText).not.toContain("10%");
   expect(snapshot.campaignBreakdown.rows[0].conversions).toBe(1);
 });
@@ -139,11 +138,7 @@ it.each(["ads", "overview", "custom"])("keeps Promo's display cents and unmapped
     configuration: JSON.stringify({ adComparisonMetric: "revenue", sections: { overview: true, ads: true },
       subsections: { overview: { campaignBreakdown: true }, ads: { topCampaigns: true, revenueBreakdown: true } } }) }, reportName: "Promo comparison",
     windowStart: "2026-09-01", windowEnd: "2026-09-15", campaignName: "Promo" });
-  const summary = pdfText.findIndex(text => text.toUpperCase() === "CAMPAIGN BREAKDOWN REVENUE");
-  if (reportType !== "overview") {
-    expect(summary).toBeGreaterThan(-1);
-    expect(pdfText[summary + 1]).toBe("EUR 80,433.85");
-  }
+  if (reportType !== "overview") expect(pdfText).toContain("EUR 80,433.85");
   expect(pdfText).toContain("EUR 80,683.85");
   expect(pdfText).not.toContain("EUR 80,433.86");
   expect(pdfText).toContain("EUR 66,625.34");
@@ -172,14 +167,13 @@ it.each([1, -1, 0].flatMap(sign => [false, true].map(mapped => ({ sign, mapped }
   const financial = await storageMock.getLatestFinancialDailySnapshot();
   financial.metrics.financialDaily.inputs.revenue.value = (native + 350).toFixed(2);
   storageMock.getLatestFinancialDailySnapshot.mockResolvedValue(financial);
-  await buildGA4ScheduledPdfAttachment({
+  const artifact = await buildGA4ScheduledPdfAttachment({
     report: { id: "report-precision", campaignId: campaign.id, reportType: "ads", configuration: JSON.stringify({ adComparisonMetric: "revenue" }) },
     reportName: "Chart precision", windowStart: "2026-09-01", windowEnd: "2026-09-15", campaignName: "Campaign",
   });
-  const summary = pdfText.findIndex(text => text.toUpperCase() === "CAMPAIGN BREAKDOWN REVENUE");
-  expect(summary).toBeGreaterThan(-1);
+  const campaignRows = createReportPdfArtifact(artifact)?.verification?.inputs.campaignRows;
+  expect(Number(campaignRows.reduce((sum: number, row: any) => sum + row.revenue, 0).toFixed(2))).toBe(native + (mapped ? 250 : 0));
   const money = (value: number) => `USD ${value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  expect(pdfText[summary + 1]).toBe(money(native + (mapped ? 250 : 0)));
   expect(pdfText).toContain(money(native + 350));
   expect(pdfText).not.toContain("USD 3,200.00");
 });
@@ -213,4 +207,45 @@ it("retains All Campaigns in an explicitly saved legacy custom PDF", async () =>
   });
 
   expect(pdfText.join("\n")).toContain("All Campaigns");
+});
+
+it.each(["overview", "custom"])("includes every saved landing page, including a purchase after row 20 in %s", async reportType => {
+  const snapshot = await storageMock.getGA4OverviewSnapshot();
+  snapshot.landingPages.rows = Array.from({ length: 31 }, (_, i) => ({ landingPage: `/landing-${i + 1}`, source: "qr", medium: "packaging", sessions: 1, users: 1, conversions: i === 30 ? 1 : 0, conversionRate: i === 30 ? 1 : 0 }));
+  await buildGA4ScheduledPdfAttachment({ report: { campaignId: "campaign-1", reportType, configuration: { sections: { overview: true }, subsections: { overview: { landingPages: true } } } }, reportName: "All pages", windowStart: "2026-09-01", windowEnd: "2026-09-15", campaignName: "Campaign" });
+  for (let i = 1; i <= 31; i++) expect(pdfText.join(" ")).toContain(`/landing-${i}`);
+});
+
+it.each(["insights", "custom"])("uses all imported history rather than creation date or 60-day query for %s", async reportType => {
+  const start = "2025-09-05", end = "2026-09-15";
+  const campaign = await storageMock.getCampaign(); campaign.createdAt = "2026-09-05T00:00:00Z";
+  const connections = await storageMock.getGA4Connections(); connections[0].importStartDate = start; connections[0].lookbackDays = 365;
+  const snapshot = await storageMock.getGA4OverviewSnapshot(); snapshot.windowStart = start;
+  const financial = await storageMock.getLatestFinancialDailySnapshot(); financial.metrics.financialDaily.currentValueWindow.startDate = start;
+  const days = Array.from({ length: 376 }, (_, i) => {
+    const date = new Date(Date.parse(start) + i * 86400000).toISOString().slice(0, 10), active = date === "2026-09-06";
+    return { date, sessions: active ? 10 : 0, users: active ? 10 : 0, conversions: active ? 1 : 0, revenue: active ? "100" : "0", pageviews: active ? 15 : 0, engagedSessions: active ? 5 : 0 };
+  });
+  expect(days.at(-1)?.date).toBe(end);
+  storageMock.getGA4DailyMetrics.mockImplementation(async (_id, _property, from, to) => days.filter(r => r.date >= from && r.date <= to));
+  await buildGA4ScheduledPdfAttachment({ report: { campaignId: "campaign-1", reportType, configuration: { sections: { insights: true }, subsections: { insights: { actions: true } } } }, reportName: "Imported history", windowStart: start, windowEnd: end, campaignName: "Campaign" });
+  const text = pdfText.join(" ");
+  expect(text).toContain("376 completed GA4 days");
+  for (const metric of ["Sessions", "Revenue", "Conversions"]) expect(text).toContain(`${metric} dropped 100.0% week-over-week`);
+  expect(text).toContain("recorded zero sessions, pageviews, conversions and revenue");
+  expect(text).not.toContain("Trend signals need more history");
+  expect(text).not.toContain("Conversion rate dropped");
+});
+
+it.each([true, false])("includes quantity cards only for a verified saved quantity scope: %s", async verified => {
+  const campaign = await storageMock.getCampaign(); campaign.ga4CampaignFilter = JSON.stringify(["campaign-a", "campaign-b"]);
+  const snapshot = await storageMock.getGA4OverviewSnapshot();
+  snapshot.campaignBreakdown.rows.push({ campaign: "campaign-b", sessions: 0, users: 0, conversions: 0, revenue: 0, sessionKeyEventRate: 0 });
+  snapshot.campaignBreakdown.meta.propertyId = "123";
+  snapshot.campaignBreakdown.meta.unitsSold = { version: 1, metric: "itemsPurchased", attribution: "sessionCampaignName", campaignId: "campaign-1", propertyId: verified ? "123" : "foreign", startDate: "2026-09-01", endDate: "2026-09-15", campaigns: [{ name: "campaign-a", units: 2 }, { name: "campaign-b", units: 0 }] };
+  await buildGA4ScheduledPdfAttachment({ report: { campaignId: "campaign-1", reportType: "ads" }, reportName: "Quantity", windowStart: "2026-09-01", windowEnd: "2026-09-15", campaignName: "Campaign" });
+  expect(pdfText.includes("Highest Units Sold")).toBe(verified);
+  expect(pdfText.includes("Fewest Units Sold")).toBe(verified);
+  expect(pdfText).toContain("GA4 - campaign-a"); expect(pdfText).toContain("GA4 - campaign-b");
+  expect(pdfText).not.toContain("CAMPAIGNS COMPARED");
 });

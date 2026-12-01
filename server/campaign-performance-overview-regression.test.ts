@@ -412,7 +412,7 @@ describe("campaign Performance Summary consolidated view regression guard", () =
     expect(page).toContain('data-testid="performance-top-priority"');
     expect(page).toContain('data-testid="performance-recent-movement"');
     expect(page).toContain('data-testid="performance-recommended-actions"');
-    expect(page).toContain('<Link href={`/campaigns/${campaign.id}/trend-analysis`}>');
+    expect(page).not.toContain('<Link href={`/campaigns/${campaign.id}/trend-analysis`}>');
     expect(page).toContain("recentMovementChanges.map");
     expect(page).not.toContain("changeData.changes.slice(0, 4).map");
     expect(page).toContain("const recommendedInsights = recommendedActions;");

@@ -31,7 +31,7 @@ describe("Performance Summary published Revenue query", () => {
     if (condition === "wrong timezone") saved.metrics.financialDaily.currentValueWindow.reportingTimeZone = "UTC";
     if (condition === "unavailable") saved.metrics.financialDaily.inputs.revenue.available = false;
     const fetch = vi.fn(async (url: string) => ({ ok: condition !== "failed read", json: async () => url.includes("financial-daily-snapshot") ? { snapshot: saved } : url.includes("revenue-to-date") ? imported : native }));
-    if (condition === "aligned") await expect(compile(fetch)()).resolves.toEqual({ native, imported });
+    if (condition === "aligned") await expect(compile(fetch)()).resolves.toEqual({ native, imported, snapshot: saved });
     else await expect(compile(fetch)()).rejects.toThrow();
     expect(fetch).toHaveBeenCalledTimes(3);
     expect(fetch.mock.calls.every(([url]) => url.includes("2026-10-16"))).toBe(true);

@@ -13,7 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { buildPerformanceRecommendedActions, resolvePerformanceHealthCoverage, resolvePerformanceLiveMetricValue, resolvePerformancePriorityRank } from "@/lib/performance-recommended-actions";
-import { datedFinancialSourceIds, datedFinancialSourceSetsCompatible, datedNativeRevenueResponsesCompatible } from "@/lib/performance-financial-source-dates";
+import { datedFinancialSourceIds, datedFinancialSourceSetsCompatible, datedNativeRevenueResponsesCompatible, savedNativeRevenueComparison } from "@/lib/performance-financial-source-dates";
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import { formatPct } from "@shared/metric-math";
 import {
@@ -92,7 +92,7 @@ export default function CampaignPerformanceSummary() {
   const settledRecentMovementDataRef = useRef<any>(null);
   const { toast } = useToast();
 
-  const { data: campaign, isLoading: campaignLoading } = useQuery<Campaign>({
+  const { data: campaign, isLoading: campaignLoading, error: campaignError, refetch: refetchCampaign, isFetching: campaignFetching } = useQuery<Campaign>({
     queryKey: ["/api/campaigns", campaignId],
     enabled: !!campaignId,
   });
@@ -104,7 +104,9 @@ export default function CampaignPerformanceSummary() {
     queryFn: async () => {
       const response = await fetch(`/api/platforms/google_analytics/kpis?campaignId=${encodeURIComponent(String(campaignId))}`);
       if (!response.ok) throw new Error("Failed to fetch GA4 KPIs");
-      return response.json();
+      const data = await response.json();
+      if (!Array.isArray(data) || data.some(item => !item || typeof item !== "object" || typeof item.id !== "string" || !item.id.trim())) throw new Error("Invalid GA4 KPI list response");
+      return data;
     },
     staleTime: 0,
     refetchInterval: PERFORMANCE_SUMMARY_REFRESH_MS,
@@ -119,7 +121,9 @@ export default function CampaignPerformanceSummary() {
     queryFn: async () => {
       const response = await fetch(`/api/platforms/google_analytics/benchmarks?campaignId=${encodeURIComponent(String(campaignId))}`);
       if (!response.ok) throw new Error("Failed to fetch GA4 Benchmarks");
-      return response.json();
+      const data = await response.json();
+      if (!Array.isArray(data) || data.some(item => !item || typeof item !== "object" || typeof item.id !== "string" || !item.id.trim())) throw new Error("Invalid GA4 Benchmark list response");
+      return data;
     },
     staleTime: 0,
     refetchInterval: PERFORMANCE_SUMMARY_REFRESH_MS,
@@ -216,8 +220,12 @@ export default function CampaignPerformanceSummary() {
           financial?.inputs?.conversions?.available !== true || Number(financial.inputs.conversions.value) !== Number(native.totals?.conversions)) {
         throw new Error("Revenue is awaiting a successful aligned refresh");
       }
-      return { native, imported };
+      return { native, imported, snapshot: saved };
     },
+    staleTime: 0,
+    refetchInterval: PERFORMANCE_SUMMARY_REFRESH_MS,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: true,
   });
 
   const { data: outcomeTotals, isLoading: outcomeTotalsLoading, isError: outcomeTotalsError } = useQuery<any>({
@@ -261,14 +269,28 @@ export default function CampaignPerformanceSummary() {
         nativeResponse.json().catch(() => null),
         importedResponse.json().catch(() => null),
       ]);
-      if (!nativeResponse.ok || !native || native?.success === false || String(native?.propertyId || "") !== performanceGA4PropertyId || native?.endDate !== requestedRevenueComparisonEndDate) {
-        throw new Error(native?.error || "Failed to fetch exact-date GA4 revenue");
-      }
       if (!importedResponse.ok || !imported || imported?.success === false || imported?.platformContext !== "ga4" || imported?.endDate !== requestedRevenueComparisonEndDate) {
         throw new Error(imported?.error || "Failed to fetch exact-date imported GA4 revenue");
       }
+      // Older native periods are not retained in the latest Overview. Use only an
+      // exact saved publication; compatibility is checked against current inputs below.
+      if (nativeResponse.status === 503) {
+        const response = await fetch(`/api/campaigns/${campaignId}/financial-daily-snapshot?throughDate=${encodeURIComponent(requestedRevenueComparisonEndDate)}&verifyNativeScope=1`);
+        const data = await response.json().catch(() => null);
+        if (!response.ok || data?.success !== true || data?.snapshot?.campaignId !== campaignId || data.snapshot.reportingDate !== requestedRevenueComparisonEndDate) {
+          throw new Error("Exact saved Revenue history is unavailable");
+        }
+        return { native: null, imported, snapshot: data.snapshot };
+      }
+      if (!nativeResponse.ok || !native || native?.success === false || String(native?.propertyId || "") !== performanceGA4PropertyId || native?.endDate !== requestedRevenueComparisonEndDate) {
+        throw new Error(native?.error || "Failed to fetch exact-date GA4 revenue");
+      }
       return { native, imported };
     },
+    staleTime: 0,
+    refetchInterval: PERFORMANCE_SUMMARY_REFRESH_MS,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: true,
   });
   const { data: performanceGA4SpendResponse, isLoading: performanceGA4SpendLoading, isError: performanceGA4SpendError, isPlaceholderData: performanceGA4SpendPlaceholder } = useQuery<any>({
     queryKey: ["/api/campaigns", campaignId, "ga4-spend-to-date", performanceGA4FinancialEndDate, "performance-summary-read-only"],
@@ -280,6 +302,10 @@ export default function CampaignPerformanceSummary() {
       if (!response.ok || !data || data?.success === false || data?.endDate !== performanceGA4FinancialEndDate) throw new Error(data?.error || "Failed to fetch exact-date GA4 spend");
       return data;
     },
+    staleTime: 0,
+    refetchInterval: PERFORMANCE_SUMMARY_REFRESH_MS,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: true,
   });
   const { data: performanceGA4SpendSourcesResponse, isError: performanceGA4SpendSourcesError } = useQuery<any>({
     queryKey: ["/api/campaigns", campaignId, "ga4-spend-sources", "performance-summary-read-only"],
@@ -290,6 +316,10 @@ export default function CampaignPerformanceSummary() {
       if (!response.ok || data?.success !== true || !Array.isArray(data?.sources)) throw new Error(data?.error || "Failed to fetch GA4 spend sources");
       return data;
     },
+    staleTime: 0,
+    refetchInterval: PERFORMANCE_SUMMARY_REFRESH_MS,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: true,
   });
   const { data: performanceGA4RevenueSourcesResponse, isError: performanceGA4RevenueSourcesError } = useQuery<any>({
     queryKey: ["/api/campaigns", campaignId, "ga4-revenue-sources", "performance-summary-read-only"],
@@ -300,6 +330,10 @@ export default function CampaignPerformanceSummary() {
       if (!response.ok || data?.success !== true || !Array.isArray(data?.sources)) throw new Error(data?.error || "Failed to fetch GA4 revenue sources");
       return data;
     },
+    staleTime: 0,
+    refetchInterval: PERFORMANCE_SUMMARY_REFRESH_MS,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: true,
   });
   const { data: historicalSpendResponse, isError: historicalSpendError, isPlaceholderData: historicalSpendPlaceholder, isFetching: historicalSpendFetching } = useQuery<any>({
     queryKey: ["/api/campaigns", campaignId, "ga4-spend-to-date-comparison", requestedSpendComparisonEndDate],
@@ -311,6 +345,10 @@ export default function CampaignPerformanceSummary() {
       if (!response.ok || data?.success !== true || data?.endDate !== requestedSpendComparisonEndDate) throw new Error(data?.error || "Failed to fetch historical Spend");
       return data;
     },
+    staleTime: 0,
+    refetchInterval: PERFORMANCE_SUMMARY_REFRESH_MS,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: true,
   });
 
   // Fetch comparison data — keepPreviousData prevents UI flash when switching filters
@@ -360,7 +398,7 @@ export default function CampaignPerformanceSummary() {
   const displayedHistoricalSpendPlaceholder = settledRecentMovementData ? settledRecentMovementData.historicalSpendPlaceholder : historicalSpendPlaceholder;
   const historicalRevenueSelectionSettled = demoMode || !performanceGA4PropertyId || !requestedRevenueComparisonEndDate || historicalRevenueError || (
     !historicalRevenuePlaceholder
-    && historicalRevenueResponse?.native?.endDate === requestedRevenueComparisonEndDate
+    && (historicalRevenueResponse?.native?.endDate === requestedRevenueComparisonEndDate || historicalRevenueResponse?.snapshot?.reportingDate === requestedRevenueComparisonEndDate)
     && historicalRevenueResponse?.imported?.endDate === requestedRevenueComparisonEndDate
   );
   const historicalSpendSelectionSettled = demoMode || !performanceGA4PropertyId || !requestedSpendComparisonEndDate || historicalSpendError || (
@@ -403,7 +441,10 @@ export default function CampaignPerformanceSummary() {
           <Sidebar />
           <main className="flex-1 p-8">
             <div className="text-center py-12">
-              <h2 className="text-2xl font-bold text-foreground mb-4">Campaign not found</h2>
+              <h2 className="text-2xl font-bold text-foreground mb-4">{campaignError && (campaignError as any).status !== 404 ? "Unable to load campaign" : "Campaign not found"}</h2>
+              {campaignError && (campaignError as any).status !== 404 && (
+                <Button className="mr-3" disabled={campaignFetching} onClick={() => refetchCampaign()}>Retry</Button>
+              )}
               <Link href="/campaigns">
                 <Button>
                   <ArrowLeft className="w-4 h-4 mr-2" />
@@ -1284,17 +1325,18 @@ export default function CampaignPerformanceSummary() {
     }
 
     const currentRevenue = revenueResponseTotal(performanceGA4RevenueResponse);
-    const historicalRevenue = revenueResponseTotal(displayedHistoricalRevenueResponse);
     const activeRevenueSourceIds = datedFinancialSourceIds(performanceGA4RevenueSourcesResponse, "revenue", String(performanceGA4RevenueResponse?.imported?.currency || "").toUpperCase());
+    const savedRevenue = performanceGA4Connections.length === 1 ? savedNativeRevenueComparison(performanceGA4RevenueResponse, displayedHistoricalRevenueResponse, campaignId || "", revenueComparisonEndDate, activeRevenueSourceIds) : null;
+    const historicalRevenue = savedRevenue ?? revenueResponseTotal(displayedHistoricalRevenueResponse);
     const currentRevenueDate = performanceGA4FinancialEndDate;
     const currentRevenueDatesMatch = performanceGA4RevenueResponse?.native?.endDate === currentRevenueDate
       && performanceGA4RevenueResponse?.imported?.endDate === currentRevenueDate;
-    const historicalRevenueDatesMatch = displayedHistoricalRevenueResponse?.native?.endDate === revenueComparisonEndDate
+    const historicalRevenueDatesMatch = savedRevenue !== null || displayedHistoricalRevenueResponse?.native?.endDate === revenueComparisonEndDate
       && displayedHistoricalRevenueResponse?.imported?.endDate === revenueComparisonEndDate;
     const hasCurrentRevenueSource = activeRevenueSourceIds !== null && (activeRevenueSourceIds.length > 0
       || !!String(performanceGA4RevenueResponse?.native?.revenueMetric || "").trim()
       || Number(performanceGA4RevenueResponse?.native?.totals?.revenue) !== 0);
-    const revenueSourcesCompatible = hasCurrentRevenueSource
+    const revenueSourcesCompatible = savedRevenue !== null || hasCurrentRevenueSource
       && datedFinancialSourceSetsCompatible(activeRevenueSourceIds, performanceGA4RevenueResponse?.imported?.sourceIds, displayedHistoricalRevenueResponse?.imported?.sourceIds)
       && datedNativeRevenueResponsesCompatible(performanceGA4RevenueResponse?.native, displayedHistoricalRevenueResponse?.native)
       && String(performanceGA4RevenueResponse?.imported?.currency || "").toUpperCase() === String(displayedHistoricalRevenueResponse?.imported?.currency || "").toUpperCase();

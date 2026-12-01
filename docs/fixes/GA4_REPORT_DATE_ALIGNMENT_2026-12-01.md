@@ -10,7 +10,9 @@ Source trace: the ordered refresh persists `ga4_overview_snapshots` and the fina
 
 Only the existing browser financial query changes. Real properties wait for the saved end date, include it in the query key, and send it as `endDate` with `readOnly=1`. This also prevents an old-date request racing a newer publication from falling through to a provider query. A changed publication gets a distinct cache key. The explicit `yesop` demo path retains its existing request semantics.
 
-The report guard, calculations, response contracts, server readers, imports, report saves, schedules and storage are unchanged. Overview, financial KPI inputs, Campaign Comparison, Insights and browser reports share the corrected saved totals. Server-generated/scheduled reports are not modified.
+The report guard, calculations, response contracts, server readers, imports, report saves, schedules and storage are unchanged. Overview, financial KPI inputs, Campaign Comparison, Insights and browser reports share the corrected saved totals. Server-generated/scheduled reports are not modified. KPI and Benchmark tabs retain their independent loading/recovery behaviour while the financial query waits for the saved date; the existing delayed-publication browser regression covers this interaction.
+
+CI source assertions now expect the dated financial query. The Comparison certification gate's obsolete wording marker is aligned with the existing property-imported-dates copy, including its marker-removal negative test; its UNVERIFIED status, evidence requirements and certification checks are unchanged.
 
 ## Evidence and limits
 

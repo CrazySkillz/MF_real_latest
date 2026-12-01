@@ -6696,6 +6696,7 @@ export default function GA4Metrics() {
     (!!campaignId &&
       ga4ConnectionUsable &&
       !!selectedGA4PropertyId &&
+      activeTab !== "kpis" && activeTab !== "benchmarks" &&
       !ga4ToDateResp &&
       (ga4ToDateLoading || (!ga4Metrics && (ga4Loading || breakdownLoading))));
   const ga4SummaryTotalsInitializing =

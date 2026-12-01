@@ -976,7 +976,7 @@ describe("GA4 UI regression guard", () => {
     expect(ga4Metrics).toContain('queryKey: ["/api/campaigns", campaignId, "ga4-daily", GA4_DAILY_LOOKBACK_DAYS, selectedGA4PropertyId, campaignCurrency]');
     expect(ga4Metrics).toContain('queryKey: ["/api/campaigns", campaignId, "ga4-diagnostics", dateRange, selectedGA4PropertyId, campaignCurrency]');
     expect(ga4Metrics).toContain('queryKey: ["/api/campaigns", campaignId, "ga4-breakdown", activeTab === "insights" ? dateRange : "import-to-date", selectedGA4PropertyId, activeTab === "insights", insightsValidationReadOnly, activeTab === "insights" ? "" : ga4OverviewExpectedEndDate, campaignCurrency]');
-    expect(ga4Metrics).toContain('queryKey: [`/api/campaigns/${campaignId}/ga4-to-date`, selectedGA4PropertyId, "campaign-currency", insightsValidationReadOnly, campaignCurrency]');
+    expect(ga4Metrics).toContain('queryKey: [`/api/campaigns/${campaignId}/ga4-to-date`, selectedGA4PropertyId, "campaign-currency", insightsValidationReadOnly, campaignCurrency, ga4FinancialEndDate]');
     expect(ga4Metrics).not.toContain("ga4-to-date?propertyId=${encodeURIComponent(String(selectedGA4PropertyId))}&dateRange=");
   });
 
@@ -984,8 +984,8 @@ describe("GA4 UI regression guard", () => {
     const ga4Metrics = readClient("pages/ga4-metrics.tsx");
 
     expect(ga4Metrics).not.toContain("const insightsFinancialScope = activeTab === \"insights\";");
-    expect(ga4Metrics).toContain('queryKey: [`/api/campaigns/${campaignId}/ga4-to-date`, selectedGA4PropertyId, "campaign-currency", insightsValidationReadOnly, campaignCurrency]');
-    expect(ga4Metrics).toContain('&insightsScope=1${insightsValidationReadOnly ? "&readOnly=1" : ""}');
+    expect(ga4Metrics).toContain('queryKey: [`/api/campaigns/${campaignId}/ga4-to-date`, selectedGA4PropertyId, "campaign-currency", insightsValidationReadOnly, campaignCurrency, ga4FinancialEndDate]');
+    expect(ga4Metrics).toContain('&insightsScope=1${ga4FinancialEndDate ? `&endDate=${encodeURIComponent(ga4FinancialEndDate)}&readOnly=1` : insightsValidationReadOnly ? "&readOnly=1" : ""}');
     expect(ga4Metrics).not.toContain('insightsFinancialScope ? "&insightsScope=1" : ""');
   });
 });

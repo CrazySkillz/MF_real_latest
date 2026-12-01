@@ -31495,7 +31495,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         || parsedThroughDate.toISOString().slice(0, 10) !== throughDate || throughDate > latestCompletedDate) {
         return res.status(400).json({ message: "throughDate must be a completed campaign reporting date in YYYY-MM-DD format" });
       }
-      const snapshot = await storage.getLatestFinancialDailySnapshot(campaignId, throughDate);
+      const snapshot = req.query.verifyNativeScope === '1'
+        ? await storage.getLatestFinancialDailySnapshot(campaignId, throughDate, true)
+        : await storage.getLatestFinancialDailySnapshot(campaignId, throughDate);
       res.json({ success: true, snapshot });
     } catch (error) {
       console.error("Financial daily snapshot fetch error:", error);

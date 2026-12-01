@@ -45,7 +45,7 @@ describe("Performance Summary saved financial read recovery", () => {
     expect(fetch.mock.calls.map(([url]) => url)).toEqual([
       "/api/campaigns/campaign/ga4-to-date?propertyId=123&insightsScope=1&readOnly=1&endDate=2026-11-30",
       "/api/campaigns/campaign/revenue-to-date?platformContext=ga4&endDate=2026-11-30",
-      "/api/campaigns/campaign/financial-daily-snapshot?throughDate=2026-11-30",
+      "/api/campaigns/campaign/financial-daily-snapshot?throughDate=2026-11-30&verifyNativeScope=1",
     ]);
   });
   it.each([401, 403, 404, 500])("does not fall back around native access/HTTP %s failures", async status => {
@@ -101,4 +101,35 @@ describe("Exact saved native revenue compatibility", () => {
     ["missing snapshot", f => f.prior.snapshot = null],
   ];
   it.each(changes)("withholds %s rather than estimating revenue", (_, change) => { const f = fixture(); change(f); expect(value(f)).toBeNull(); });
+});
+
+describe("Historical financial scope verification", () => {
+  const source = readFileSync("server/storage.ts", "utf8");
+  const tree = ts.createSourceFile("storage.ts", source, ts.ScriptTarget.Latest, true);
+  const cls = tree.statements.find(n => ts.isClassDeclaration(n) && n.name?.text === "DatabaseStorage") as ts.ClassDeclaration;
+  const method = cls.members.find(n => n.name?.getText(tree) === "getLatestFinancialDailySnapshot")!.getText(tree);
+  const setup = (mode = "valid") => {
+    const saved: any = snapshot("2026-11-30"), work: any = { scopeHash: "verified-scope" };
+    if (mode === "missing receipt") delete saved.metrics.revenuePublication;
+    if (mode === "invalidated") work.scopeHash = "invalidated:old-work";
+    const tables: any = Object.fromEntries(["metricSnapshots", "campaigns", "ga4RefreshWork"].map(name => [name, new Proxy({ name }, { get: (t, key) => key in t ? t[key as keyof typeof t] : name + "." + String(key) })]));
+    const tx: any = { select: () => ({ from: (table: any) => { const query: any = { where: () => query, orderBy: () => query, limit: async () => table === tables.metricSnapshots ? [saved] : table === tables.campaigns ? [{ currency: "EUR", ownerId: "owner" }] : mode === "missing work" ? [] : [work] }; return query; } }) };
+    const db = { ...tx, transaction: vi.fn(async (read: any, config: any) => { expect(config).toEqual({ isolationLevel: "repeatable read", accessMode: "read only" }); return read(tx); }) };
+    const scope = vi.fn(async () => mode === "missing scope" ? null : { scopeHash: mode === "changed scope" ? "changed" : "verified-scope" });
+    const values = { db, ...tables, eq: (...a: any[]) => a, and: (...a: any[]) => a, lte: (...a: any[]) => a, desc: (a: any) => a, financialDailySnapshotInputSchema: { safeParse: () => ({ success: mode !== "invalid schema" }) }, scope };
+    const instance = new Function(...Object.keys(values), ts.transpileModule(`return new class { readGA4RefreshWorkScope = scope; ${method} };`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText)(...Object.values(values));
+    return { instance, db, scope, saved };
+  };
+  it("preserves the default snapshot read without running scope verification", async () => {
+    const f = setup(); expect(await f.instance.getLatestFinancialDailySnapshot("campaign", "2026-11-30")).toEqual(f.saved);
+    expect(f.scope).not.toHaveBeenCalled(); expect(f.db.transaction).not.toHaveBeenCalled();
+  });
+  it("requires completed work in the current campaign scope inside a read-only transaction", async () => {
+    const f = setup(); expect(await f.instance.getLatestFinancialDailySnapshot("campaign", "2026-11-30", true)).toEqual(f.saved);
+    expect(f.scope).toHaveBeenCalledWith(expect.anything(), "campaign", "owner", { workId: "completed-work", readOnly: true });
+    expect(f.db.transaction).toHaveBeenCalledTimes(1);
+  });
+  it.each(["missing receipt", "missing work", "invalidated", "changed scope", "missing scope", "invalid schema"])("withholds %s history", async mode => {
+    const f = setup(mode); expect(await f.instance.getLatestFinancialDailySnapshot("campaign", "2026-11-30", true)).toBeNull();
+  });
 });

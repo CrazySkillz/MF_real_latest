@@ -275,7 +275,7 @@ export default function CampaignPerformanceSummary() {
       // Older native periods are not retained in the latest Overview. Use only an
       // exact saved publication; compatibility is checked against current inputs below.
       if (nativeResponse.status === 503) {
-        const response = await fetch(`/api/campaigns/${campaignId}/financial-daily-snapshot?throughDate=${encodeURIComponent(requestedRevenueComparisonEndDate)}`);
+        const response = await fetch(`/api/campaigns/${campaignId}/financial-daily-snapshot?throughDate=${encodeURIComponent(requestedRevenueComparisonEndDate)}&verifyNativeScope=1`);
         const data = await response.json().catch(() => null);
         if (!response.ok || data?.success !== true || data?.snapshot?.campaignId !== campaignId || data.snapshot.reportingDate !== requestedRevenueComparisonEndDate) {
           throw new Error("Exact saved Revenue history is unavailable");

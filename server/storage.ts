@@ -602,7 +602,7 @@ export interface IStorage {
     current: MetricSnapshot | null;
     previous: MetricSnapshot | null;
   }>;
-  getLatestFinancialDailySnapshot(campaignId: string, throughReportingDate: string): Promise<MetricSnapshot | null>;
+  getLatestFinancialDailySnapshot(campaignId: string, throughReportingDate: string, verifyNativeScope?: boolean): Promise<MetricSnapshot | null>;
   getComparisonData(campaignId: string, comparisonType: 'yesterday' | 'last_week' | 'last_month', reportingTimeZone?: string, comparisonDate?: string): Promise<{
     current: MetricSnapshot | null;
     previous: MetricSnapshot | null;
@@ -7577,21 +7577,33 @@ export class DatabaseStorage implements IStorage {
     };
   }
 
-  async getLatestFinancialDailySnapshot(campaignId: string, throughReportingDate: string): Promise<MetricSnapshot | null> {
-    const [snapshot] = await db.select().from(metricSnapshots).where(and(
+  async getLatestFinancialDailySnapshot(campaignId: string, throughReportingDate: string, verifyNativeScope = false): Promise<MetricSnapshot | null> {
+    const read = async (tx: any): Promise<MetricSnapshot | null> => {
+    const [snapshot] = await tx.select().from(metricSnapshots).where(and(
       eq(metricSnapshots.campaignId, campaignId),
       eq(metricSnapshots.snapshotType, 'financial_daily'),
       lte(metricSnapshots.reportingDate, throughReportingDate),
     )).orderBy(desc(metricSnapshots.reportingDate)).limit(1);
     const financialDaily = (snapshot?.metrics as any)?.financialDaily;
     if (!snapshot || !financialDaily || typeof financialDaily !== 'object' || Array.isArray(financialDaily)) return null;
-    const campaign = await this.getCampaign(campaignId);
+    const [campaign] = await tx.select().from(campaigns).where(eq(campaigns.id, campaignId)).limit(1);
     if (!campaign || financialDaily.currency !== String(campaign.currency || 'USD').trim().toUpperCase()) return null;
+    if (verifyNativeScope) {
+      const workId = (snapshot.metrics as any)?.revenuePublication?.workId;
+      if (typeof workId !== 'string' || !workId) return null;
+      const [work] = await tx.select().from(ga4RefreshWork).where(and(eq(ga4RefreshWork.id, workId),
+        eq(ga4RefreshWork.campaignId, campaignId), eq(ga4RefreshWork.reportingDate, snapshot.reportingDate), eq(ga4RefreshWork.status, 'completed'))).limit(1);
+      if (!work || work.scopeHash.startsWith('invalidated:')) return null;
+      const current = await this.readGA4RefreshWorkScope(tx, campaignId, String(campaign.ownerId || ''), { workId, readOnly: true });
+      if (!current || current.scopeHash !== work.scopeHash) return null;
+    }
     return financialDailySnapshotInputSchema.safeParse({
       ...financialDaily,
       campaignId: snapshot.campaignId,
       reportingDate: snapshot.reportingDate,
     }).success ? snapshot : null;
+    };
+    return verifyNativeScope ? db.transaction(read, { isolationLevel: 'repeatable read', accessMode: 'read only' }) : read(db);
   }
 
   async getComparisonData(

@@ -28,7 +28,7 @@ const content = Object.fromEntries(
       path === 'server/analytics.ts' ? "endDateOverride: string = endDate || 'yesterday'" : '',
       path === 'server/utils/reporting-timezone.ts' ? 'export function resolveGA4ImportToDateWindow' : '',
       path === 'client/src/pages/ga4-metrics.tsx' ? 'window=import-to-date campaignBreakdownAgg={adComparisonBreakdownAgg}' : '',
-      path === 'client/src/pages/ga4-ad-comparison.tsx' ? 'GA4 revenue uses the initial-import-to-latest-completed-day.' : '',
+      path === 'client/src/pages/ga4-ad-comparison.tsx' ? 'GA4 revenue uses the property imported dates.' : '',
     ].filter(Boolean).join('\n'),
   ]),
 );
@@ -121,7 +121,7 @@ describe('GA4 Ad Comparison certification gate', () => {
 
   it.each([
     ['client/src/pages/ga4-metrics.tsx', 'window=import-to-date'],
-    ['client/src/pages/ga4-ad-comparison.tsx', 'GA4 revenue uses the initial-import-to-latest-completed-day.'],
+    ['client/src/pages/ga4-ad-comparison.tsx', 'GA4 revenue uses the property imported dates.'],
   ])('rejects removal of the accumulation marker in %s', (path, marker) => {
     const changed = {
       ...content,

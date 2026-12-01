@@ -1465,8 +1465,8 @@ export async function buildGA4ScheduledPdfAttachment(_args: {
       `Client: ${reportClient?.name || "—"}`,
       `Campaign: ${String(campaignName || payload.campaign.name || "—")}`,
       `GA4 Property ID: ${propertyIdLabel || "Unavailable"}`,
-      `Property Campaigns: ${(Array.isArray(filter) ? filter : filter ? [filter] : []).join(", ") || "All campaigns"}`,
-      `Property imported dates: ${formatReportingDateLabel(payload.reportCumulativeWindow.startDate)} – ${formatReportingDateLabel(payload.nativeEndDate)}`,
+      `Imported Campaigns: ${(Array.isArray(filter) ? filter : filter ? [filter] : []).join(", ") || "All campaigns"}`,
+      `Imported Campaign Dates: ${formatReportingDateLabel(payload.reportCumulativeWindow.startDate)} – ${formatReportingDateLabel(payload.nativeEndDate)}`,
     ].map(line => doc.splitTextToSize(line, CW - 12) as string[]);
     const height = metadata.reduce((sum, lines) => sum + lines.length * 5 + 2, 0) + 10;
     doc.setFillColor(...COLORS.cardBg); doc.roundedRect(MX, y, CW, height, 3, 3, "F");
@@ -1566,7 +1566,6 @@ export async function buildGA4ScheduledPdfAttachment(_args: {
         ]),
         [52, 22, 20, 28, 26, 36],
         COLORS.overview,
-        "Traffic metrics are cumulative from the initial GA4 import; Revenue combines native GA4 revenue from the imported data window with exact campaign-mapped imported revenue.",
       );
     }
     if (includeLandingPages) {

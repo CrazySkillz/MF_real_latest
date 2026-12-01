@@ -55,6 +55,7 @@ describe("Overview reporting note uses the displayed data's metadata", () => {
     const lines = paragraphs(render());
     expect(lines).toHaveLength(1);
     expect(lines[0]).toContain("Last successful update: Oct 17, 2026, 02:10 PM");
+    expect(lines[0]).toContain("(Europe/Amsterdam) | Scheduled refreshes:");
     expect(lines[0]).toContain(" | Scheduled refreshes: 08:00, 14:00, 20:00 (Europe/Amsterdam)");
   });
 
@@ -79,8 +80,14 @@ describe("Overview reporting note uses the displayed data's metadata", () => {
   it("honors a different schedule timezone and nonzero minutes independently of reporting timezone", () => {
     const lines = paragraphs(render({ ga4DailyResp: { ...daily, refreshScheduleHours: [3], refreshScheduleMinute: 35, refreshScheduleTimeZone: "UTC" } }));
     expect(lines[0]).toContain("Last successful update: Oct 17, 2026, 02:10 PM");
+    expect(lines[0]).toContain("(Europe/Amsterdam) | Scheduled refreshes:");
     expect(lines[0]).toContain("03:35 (UTC)");
     expect(lines[0]).not.toContain("08:00");
+  });
+
+  it("adds the London reporting timezone after the winter GMT timestamp", () => {
+    const lines = paragraphs(render({ ga4DailyResp: { ...daily, reportingTimeZone: "Europe/London", lastUpdated: "2026-11-30T20:03:00Z" } }));
+    expect(lines[0]).toContain("Last successful update: Nov 30, 2026, 08:03 PM GMT (Europe/London)");
   });
 
   it("renders winter timestamps in the reporting timezone without assuming a fixed UTC offset", () => {

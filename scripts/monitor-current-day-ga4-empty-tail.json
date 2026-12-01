@@ -1,5 +1,5 @@
 {
-  "expectedCommit": "ea02d6ce12167c09a605319738d33a1d135103fd",
+  "expectedCommit": "e130ac909aa41d94f120363a62fd748602fae2db",
   "files": [
     {
       "path": "client/src/components/AddRevenueWizardModal.tsx",
@@ -24,7 +24,7 @@
     {
       "path": "client/src/pages/campaign-performance.tsx",
       "before": "f620db9a84a73f8cf6f2405db1b1842f386b880312118c1eaf1d34fb79ca038e",
-      "after": "deb850a3dddbfe6ffc05d2320248b8d2993c8086d7d6534ae825ccf17ff040f0"
+      "after": "36854c2a9c53dbd00e78b962caa6b44820a26fb6acbf046b044fedb4a6b17d9a"
     },
     {
       "path": "client/src/pages/campaigns.tsx",
@@ -265,6 +265,11 @@
       "path": "client/src/pages/home.tsx",
       "before": "ade01a5c109303845a5d2ed95d5aceb633fadd0b1448590d614d8c9a9e00b8a5",
       "after": "5fcabc8be0a242ed045d4403223f017cc31b358ad529f95160627393c2ea63be"
+    },
+    {
+      "path": "client/src/lib/performance-financial-source-dates.ts",
+      "before": "1021c8192ffd3d4a26a0382bc4147c1e5d20ad770df626b37cf3a6edb2553aec",
+      "after": "4f94b2f881fd2d0fc258f9b8adc8699e512886404b49c59cd9e44fa6af1119d7"
     }
   ],
   "equivalentCommits": []

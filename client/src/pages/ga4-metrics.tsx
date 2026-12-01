@@ -2384,9 +2384,11 @@ export default function GA4Metrics() {
     },
   });
 
+  // Financial reads follow the saved publication, including after midnight before the next refresh.
+  const ga4FinancialEndDate = selectedGA4PropertyId === "yesop" ? "" : ga4OverviewExpectedEndDate;
   const { data: ga4ToDateResp, error: ga4ToDateError, isLoading: ga4ToDateLoading } = useQuery<any>({
-    queryKey: [`/api/campaigns/${campaignId}/ga4-to-date`, selectedGA4PropertyId, "campaign-currency", insightsValidationReadOnly, campaignCurrency],
-    enabled: !!campaignId && !!ga4Connection?.connected && !!selectedGA4PropertyId,
+    queryKey: [`/api/campaigns/${campaignId}/ga4-to-date`, selectedGA4PropertyId, "campaign-currency", insightsValidationReadOnly, campaignCurrency, ga4FinancialEndDate],
+    enabled: !!campaignId && !!ga4Connection?.connected && !!selectedGA4PropertyId && (selectedGA4PropertyId === "yesop" || !!ga4FinancialEndDate),
     staleTime: 0,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
@@ -2394,7 +2396,7 @@ export default function GA4Metrics() {
     refetchIntervalInBackground: false,
     queryFn: async () => {
       const resp = await fetch(
-        `/api/campaigns/${campaignId}/ga4-to-date?propertyId=${encodeURIComponent(String(selectedGA4PropertyId))}&insightsScope=1${insightsValidationReadOnly ? "&readOnly=1" : ""}`
+        `/api/campaigns/${campaignId}/ga4-to-date?propertyId=${encodeURIComponent(String(selectedGA4PropertyId))}&insightsScope=1${ga4FinancialEndDate ? `&endDate=${encodeURIComponent(ga4FinancialEndDate)}&readOnly=1` : insightsValidationReadOnly ? "&readOnly=1" : ""}`
       );
       const json = await resp.json().catch(() => null);
       if (!resp.ok || !json || json?.success === false) {

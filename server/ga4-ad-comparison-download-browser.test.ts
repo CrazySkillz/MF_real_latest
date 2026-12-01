@@ -327,7 +327,7 @@ describe("Ad Comparison precision through the real Reports page", () => {
         await page.getByRole("option", { name: "Conversion Rate (High to Low)", exact: true }).click();
         await browserExpect(page.getByText("Overall Conversion Rate", { exact: true })).toHaveCount(0);
         await page.getByRole("tab", { name: "Overview", exact: true }).click();
-        await browserExpect(page.getByText("Conv. Rate", { exact: true }).first().locator("..")).toContainText("8%");
+        await browserExpect(page.getByText("Conv. Rate", { exact: true }).first().locator("../..")).toContainText("8%");
       }
       await page.getByRole("tab", { name: "Reports", exact: true }).click();
       await openReport();

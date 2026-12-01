@@ -3919,6 +3919,20 @@ export default function GA4Metrics() {
 
     // Metadata in a light card
     y = 38;
+    if (sections.overview) {
+      doc.setFontSize(9); doc.setTextColor(...C.text);
+      const metadata = [
+        `Client: ${headerClientName}`,
+        `Campaign: ${String((campaign as any)?.name || "—")}`,
+        `GA4 Property ID: ${provenancePropertyId || provenanceProperty}`,
+        `Property Campaigns: ${headerPropertyCampaigns}`,
+        `Property imported dates: ${overviewGA4ReportingStartDate && overviewGA4ReportingDate ? `${formatReportingDateLabel(overviewGA4ReportingStartDate)} – ${formatReportingDateLabel(overviewGA4ReportingDate)}` : "Not available yet"}`,
+      ].map(line => wrapPdfText(line, CW - 12));
+      const height = metadata.reduce((sum, lines) => sum + lines.length * 5 + 2, 0) + 10;
+      doc.setFillColor(...C.cardBg); doc.roundedRect(MX, y, CW, height, 3, 3, "F");
+      for (const lines of metadata) { doc.text(lines, MX + 6, y + 7, { lineHeightFactor: 1.57 }); y += lines.length * 5 + 2; }
+      y += 18;
+    } else {
     doc.setFillColor(...C.cardBg);
     doc.roundedRect(MX, y, CW, 22, 3, 3, "F");
     doc.setFontSize(8);
@@ -3930,9 +3944,10 @@ export default function GA4Metrics() {
     if (ga4m?.propertyId) doc.text(`Property: ${String(ga4m?.displayName || ga4m?.propertyName || "")} (${ga4m.propertyId})`, metaCol1X, y + 15);
     if ((campaign as any)?.ga4CampaignFilter) doc.text(`Filter: ${String((campaign as any).ga4CampaignFilter)}`, metaCol2X, y + 15);
     y += 30;
+    }
 
     const provisionalNotice = ga4ProvisionalNotice(ga4DailyResp?.reportingMode);
-    if (provisionalNotice) {
+    if (provisionalNotice && !sections.overview) {
       const lines = doc.splitTextToSize(provisionalNotice, CW);
       doc.text(lines, MX, y);
       y += lines.length * 4 + 5;
@@ -3943,7 +3958,6 @@ export default function GA4Metrics() {
 
     // ========== OVERVIEW ==========
     if (sections.overview) {
-      sectionTitle("Performance Overview", C.overview, 24);
       const overviewSubsections = customSubsections.overview || {};
       const includeOverviewSummary = reportType !== "custom" || overviewSubsections.summary !== false;
       const includeOverviewRevenue = reportType !== "custom" || overviewSubsections.revenue !== false;
@@ -3953,15 +3967,7 @@ export default function GA4Metrics() {
       const includeOverviewLandingPages = reportType !== "custom" || overviewSubsections.landingPages !== false;
       const includeOverviewConversionEvents = reportType !== "custom" || overviewSubsections.conversionEvents !== false;
       const reportingNotes = [
-        "Users are distinct GA4 users for the displayed dates and scope. Campaign, event and landing-page rows can overlap and must not be added together.",
-        `GA4 metrics (Summary and tables): ${overviewGA4ReportingDate ? `${overviewGA4ReportingStartDate ? `Data from ${formatReportingDateLabel(overviewGA4ReportingStartDate)} through` : "Data through"} ${formatReportingDateLabel(overviewGA4ReportingDate)} (${overviewGA4ReportingTimeZone})` : "Reporting date unavailable"}. Last successful update: ${overviewGA4UpdatedAt}.`,
-        ...(includeOverviewRevenue || includeOverviewSpend || includeOverviewPerformance ? [
-          `Revenue, Spend, ROAS, ROI and CPA: ${overviewFinancialReportingDate ? `Data through ${formatReportingDateLabel(overviewFinancialReportingDate)} (${overviewFinancialReportingTimeZone})` : "Reporting date unavailable"}. Last successful update: ${overviewFinancialUpdatedAt}. Applies to available figures.`,
-          ...(overviewFinancialReportingDate && overviewFinancialWindow?.startDate ? [`Financial GA4 inputs cover ${formatReportingDateLabel(overviewFinancialWindow.startDate)} through ${formatReportingDateLabel(overviewFinancialWindow.nativeDataThroughDate || overviewFinancialReportingDate)}. Imported Revenue and Spend include eligible source history saved through ${formatReportingDateLabel(overviewFinancialReportingDate)}, which may start earlier.`] : []),
-        ] : []),
-        `Scheduled refreshes: ${overviewRefreshSchedule}. ${ga4ProvisionalNotice(ga4DailyResp?.reportingMode) || "Each refresh checks data through the previous day; today's activity is excluded."}`,
-        "Recent figures are provisional: GA4 processing can take 24-48 hours, sometimes longer. Conversion attribution can change for up to 12 days after the event. Later refreshes can revise earlier figures and ratios that use GA4 data.",
-        ga4RefreshStatusText,
+        ...(["GA4 refresh in progress", "Last GA4 refresh failed", "GA4 update is overdue"].includes(ga4RefreshStatusText) ? [ga4RefreshStatusText] : []),
         ...(overviewVisibleDataUsingLastGoodData ? ["Some Overview data could not refresh. Last successful values remain visible where available; unavailable values are marked."] : []),
       ];
       doc.setFontSize(7); doc.setFont("helvetica", "normal");
@@ -7131,7 +7137,7 @@ export default function GA4Metrics() {
                     <div>
                       <div className="mb-3">
                         <h3 className="text-base font-semibold text-foreground">Summary</h3>
-                        <p className="text-sm text-muted-foreground/70" data-testid="ga4-refresh-status">{ga4RefreshStatusText}</p>
+                        {ga4DailyRefreshStatus !== "pending" && <p className="text-sm text-muted-foreground/70" data-testid="ga4-refresh-status">{ga4RefreshStatusText}</p>}
                       </div>
                       <div className="grid gap-4 md:grid-cols-3 lg:grid-cols-6">
                         <Card>

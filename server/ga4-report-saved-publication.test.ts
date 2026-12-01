@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const printed = vi.hoisted((): string[] => []);
 const storageMock = vi.hoisted(() => Object.fromEntries([
-  "getCampaign", "getGA4Connections", "getGA4DailyMetrics", "getGA4OverviewSnapshot", "getLatestFinancialDailySnapshot",
+  "getCampaign", "getClients", "getGA4Connections", "getGA4DailyMetrics", "getGA4OverviewSnapshot", "getLatestFinancialDailySnapshot",
   "getRevenueSources", "getSpendSources", "getRevenueBreakdownBySource", "getSpendBreakdownBySource", "getPlatformKPIs", "getPlatformBenchmarks",
 ].map((name) => [name, vi.fn()])));
 const provider = vi.hoisted(() => Object.fromEntries([
@@ -43,6 +43,7 @@ describe("GA4 report saved publication", () => {
     vi.useFakeTimers(); vi.setSystemTime(new Date("2026-10-17T10:00:00Z")); printed.length = 0;
     Object.values(storageMock).forEach((mock) => mock.mockReset()); Object.values(provider).forEach((mock) => mock.mockReset());
     storageMock.getCampaign.mockResolvedValue({ id: campaignId, currency: "EUR", ga4CampaignFilter: "sale", reportingTimeZone: "Europe/Amsterdam" });
+    storageMock.getClients.mockResolvedValue([]);
     storageMock.getGA4Connections.mockResolvedValue([{ id: "connection-1", campaignId, propertyId, isPrimary: true, isActive: true, method: "access_token", accessToken: "test-token", importStartDate: "2026-10-15", lookbackDays: 30 }]);
     storageMock.getGA4OverviewSnapshot.mockImplementation(async () => overview());
     storageMock.getLatestFinancialDailySnapshot.mockImplementation(async () => snapshot());
@@ -77,16 +78,32 @@ describe("GA4 report saved publication", () => {
     for (const mock of Object.values(provider)) expect(mock).not.toHaveBeenCalled();
   });
 
-  it.each(["overview", "custom"])("renders current-day %s PDF from its saved inputs and labels it provisional", async type => {
+  it.each(["overview", "custom"])("renders current-day %s PDF with the imported-date header and without the removed notes", async type => {
     vi.stubEnv("GA4_INCLUDE_CURRENT_DAY", "true");
     vi.setSystemTime(new Date("2026-10-16T19:05:00Z"));
     const saved: any = snapshot(); saved.metrics.financialDaily.currentValueWindow.mode = "initial_import_to_latest_available_day";
     storageMock.getLatestFinancialDailySnapshot.mockResolvedValue(saved);
     const configuration = type === "custom" ? { sections: { overview: true }, subsections: { overview: { summary: true, revenue: true, spend: true, performance: true } } } : undefined;
     expect((await build(type, configuration))?.length).toBeGreaterThan(100);
-    expect(printed.join(" ")).toContain("provisional");
+    expect(printed.join(" ")).not.toContain("provisional");
+    expect(printed.join(" ")).toContain("Property imported dates: Oct 15, 2026 – Oct 16, 2026");
     expect(printed.join(" ")).toContain("130.01");
     expect(printed.join(" ")).toContain("20.00");
+    for (const mock of Object.values(provider)) expect(mock).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])("prints only the campaign owner's client in the Overview header (matching client: %s)", async matching => {
+    storageMock.getCampaign.mockResolvedValue({ id: campaignId, name: "Sale", ownerId: "owner-1", clientId: "client-1", currency: "EUR", ga4CampaignFilter: "sale", reportingTimeZone: "Europe/Amsterdam" });
+    storageMock.getClients.mockResolvedValue([
+      { id: "client-1", ownerId: "other-owner", name: "Other owner client" },
+      { id: "other-client", ownerId: "owner-1", name: "Other campaign client" },
+      ...(matching ? [{ id: "client-1", ownerId: "owner-1", name: "Example Client" }] : []),
+    ]);
+    await build();
+    expect(storageMock.getClients).toHaveBeenCalledWith("owner-1");
+    const text = printed.join("\n");
+    for (const value of [`Client: ${matching ? "Example Client" : "—"}`, "Campaign: Sale", `GA4 Property ID: ${propertyId}`, "Property Campaigns: sale", "Property imported dates: Oct 15, 2026 – Oct 16, 2026"]) expect(text).toContain(value);
+    for (const value of ["Other owner client", "Other campaign client", "Performance Overview", "Generated:", "Filter:", "Waiting for scheduled GA4 refresh"]) expect(text).not.toContain(value);
     for (const mock of Object.values(provider)) expect(mock).not.toHaveBeenCalled();
   });
 

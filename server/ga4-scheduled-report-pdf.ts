@@ -1258,6 +1258,9 @@ export async function buildGA4ScheduledPdfAttachment(_args: {
   const sections = reportType === "custom"
     ? cfg.sections
     : { overview: reportType === "overview", kpis: reportType === "kpis", benchmarks: reportType === "benchmarks", ads: reportType === "ads", insights: reportType === "insights" };
+  const reportClient = sections.overview && payload.campaign.ownerId && payload.campaign.clientId
+    ? (await storage.getClients(payload.campaign.ownerId)).find(client => client.id === payload.campaign.clientId && client.ownerId === payload.campaign.ownerId)
+    : undefined;
   const selectedCustomKpiIds = reportType === "custom" ? new Set(cfg.selectedKpiIds || []) : null;
   const selectedCustomBenchmarkIds = reportType === "custom" ? new Set(cfg.selectedBenchmarkIds || []) : null;
   const PW = 210, MX = 16, CW = PW - MX * 2;
@@ -1455,6 +1458,21 @@ export async function buildGA4ScheduledPdfAttachment(_args: {
   const propertyIdLabel = String(payload.connection?.propertyId || "").replace(/^properties\//, "");
   const propertyNameLabel = String(payload.connection?.displayName || payload.connection?.propertyName || "");
   const campaignFilterLabel = String((payload.campaign as any)?.ga4CampaignFilter || "").trim();
+  if (sections.overview) {
+    const filter = parseGA4CampaignFilter(payload.campaign.ga4CampaignFilter);
+    doc.setFontSize(9); doc.setTextColor(...COLORS.text);
+    const metadata = [
+      `Client: ${reportClient?.name || "—"}`,
+      `Campaign: ${String(campaignName || payload.campaign.name || "—")}`,
+      `GA4 Property ID: ${propertyIdLabel || "Unavailable"}`,
+      `Property Campaigns: ${(Array.isArray(filter) ? filter : filter ? [filter] : []).join(", ") || "All campaigns"}`,
+      `Property imported dates: ${formatReportingDateLabel(payload.reportCumulativeWindow.startDate)} – ${formatReportingDateLabel(payload.nativeEndDate)}`,
+    ].map(line => doc.splitTextToSize(line, CW - 12) as string[]);
+    const height = metadata.reduce((sum, lines) => sum + lines.length * 5 + 2, 0) + 10;
+    doc.setFillColor(...COLORS.cardBg); doc.roundedRect(MX, y, CW, height, 3, 3, "F");
+    for (const lines of metadata) { doc.text(lines, MX + 6, y + 7, { lineHeightFactor: 1.57 }); y += lines.length * 5 + 2; }
+    y += 18;
+  } else {
   const metadata = [
     [`Campaign: ${String(campaignName || (payload.campaign as any)?.name || "—")}`, `Generated: ${new Date().toLocaleDateString()} ${new Date().toLocaleTimeString()}`],
     [standaloneAdComparison ? `Property: ${propertyNameLabel}${propertyIdLabel ? ` (${propertyIdLabel})` : ""}` : `Property: ${String(payload.connection?.displayName || payload.connection?.propertyName || payload.connection?.propertyId || "")}`,
@@ -1468,9 +1486,10 @@ export async function buildGA4ScheduledPdfAttachment(_args: {
     y += metadataHeights[idx];
   });
   y += 14;
+  }
 
   const provisionalNotice = ga4ProvisionalNotice(payload.reportingMode);
-  if (provisionalNotice) {
+  if (provisionalNotice && !sections.overview) {
     const lines = doc.splitTextToSize(provisionalNotice, CW);
     doc.text(lines, MX, y);
     y += lines.length * 4 + 5;
@@ -1490,9 +1509,8 @@ export async function buildGA4ScheduledPdfAttachment(_args: {
     const includeCampaignBreakdown = reportType !== "custom" || s.campaignBreakdown === true;
     const includeLandingPages = reportType !== "custom" || s.landingPages === true;
     const includeConversionEvents = reportType !== "custom" || s.conversionEvents === true;
-    sectionTitle("Performance Overview", COLORS.overview, 24);
     if (includeSummary) {
-      subheading("Summary");
+      subheading("Summary", 28);
       metricCards([
         ["Sessions", formatNumber(payload.breakdownTotals.sessions)],
         ["Users", formatNumber(payload.breakdownTotals.users)],
@@ -1503,7 +1521,7 @@ export async function buildGA4ScheduledPdfAttachment(_args: {
     }
     if (includeRevenue || includeSpend || includePerformance) subheading("Revenue & Financial", 10);
     if (includeRevenue) {
-      subheading("Revenue");
+      subheading("Revenue", 28);
       const revenueCards: [string, string][] = [
         ["Total Revenue", formatMoney(payload.financialRevenue)],
       ];
@@ -1520,13 +1538,13 @@ export async function buildGA4ScheduledPdfAttachment(_args: {
       );
     }
     if (includeSpend) {
-      subheading("Spend");
+      subheading("Spend", 28);
       metricCards([
         ["Total Spend", payload.financialSpendAvailable ? formatMoney(payload.financialSpend) : "Unavailable"],
       ], 1);
     }
     if (includePerformance) {
-      subheading("Performance");
+      subheading("Performance", 28);
       metricCards([
         ["Profit", payload.financialSpendAvailable ? formatMoney(payload.financialRevenue - payload.financialSpend) : "Unavailable"],
         ["ROAS", payload.financialSpend > 0 ? `${Number(payload.financialROAS || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: false })}x` : "—"],

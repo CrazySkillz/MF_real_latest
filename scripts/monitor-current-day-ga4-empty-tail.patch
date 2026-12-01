@@ -11936,3 +11936,77 @@ index 04062631..c1d2acc1 100644
                        <Select value={selectedTimeRange} disabled={recentMovementSelectionPending} onValueChange={(value: '24h' | '7d' | '30d') => setSelectedTimeRange(value)}>
                        <SelectTrigger className="w-[320px]">
                          <SelectValue />
+
+diff --git a/client/src/pages/campaign-performance.tsx b/client/src/pages/campaign-performance.tsx
+index c1d2acc1..9e7392be 100644
+--- a/client/src/pages/campaign-performance.tsx
++++ b/client/src/pages/campaign-performance.tsx
+@@ -26,6 +26,7 @@ import {
+   resolveKpiThresholdPolicy,
+ } from "@shared/kpi-math";
+ import { getGA4KpiMetricDependencies, resolveGA4KpiMetricIdentity } from "@shared/ga4-kpi-metric-identity";
++import { getGA4PeriodTraffic } from "@shared/ga4-traffic-window";
+ import { resolveGA4InsightTargetPeriodCompatibility, resolveGA4KpiConsumerState, type GA4KpiInputState, type GA4KpiListState } from "@shared/ga4-kpi-consumer-state";
+ 
+ interface Campaign {
+@@ -35,6 +36,7 @@ interface Campaign {
+   currency?: string;
+   status: string;
+   reportingTimeZone?: string;
++  ga4CampaignFilter?: string | null;
+ }
+ 
+ type PerformanceInsight = {
+@@ -379,6 +381,8 @@ export default function CampaignPerformanceSummary() {
+     if (!recentMovementSelectionPending) {
+       settledRecentMovementDataRef.current = {
+         comparisonData,
++        comparisonDataError,
++        comparisonDataPlaceholder,
+         historicalRevenueResponse,
+         historicalRevenueError,
+         historicalRevenuePlaceholder,
+@@ -387,9 +391,11 @@ export default function CampaignPerformanceSummary() {
+         historicalSpendPlaceholder,
+       };
+     }
+-  }, [comparisonData, historicalRevenueError, historicalRevenuePlaceholder, historicalRevenueResponse, historicalSpendError, historicalSpendPlaceholder, historicalSpendResponse, recentMovementSelectionPending]);
++  }, [comparisonData, comparisonDataError, comparisonDataPlaceholder, historicalRevenueError, historicalRevenuePlaceholder, historicalRevenueResponse, historicalSpendError, historicalSpendPlaceholder, historicalSpendResponse, recentMovementSelectionPending]);
+   const settledRecentMovementData = recentMovementSelectionPending ? settledRecentMovementDataRef.current : null;
+   const displayedComparisonData = settledRecentMovementData ? settledRecentMovementData.comparisonData : comparisonData;
++  const displayedComparisonDataError = settledRecentMovementData ? settledRecentMovementData.comparisonDataError : comparisonDataError;
++  const displayedComparisonDataPlaceholder = settledRecentMovementData ? settledRecentMovementData.comparisonDataPlaceholder : comparisonDataPlaceholder;
+   const displayedHistoricalRevenueResponse = settledRecentMovementData ? settledRecentMovementData.historicalRevenueResponse : historicalRevenueResponse;
+   const displayedHistoricalRevenueError = settledRecentMovementData ? settledRecentMovementData.historicalRevenueError : historicalRevenueError;
+   const displayedHistoricalRevenuePlaceholder = settledRecentMovementData ? settledRecentMovementData.historicalRevenuePlaceholder : historicalRevenuePlaceholder;
+@@ -1225,7 +1231,29 @@ export default function CampaignPerformanceSummary() {
+     if (metricName === "sessions" || metricName === "users") {
+       const periods = (Array.isArray(performanceGA4SummaryResponse?.usersComparisons) ? performanceGA4SummaryResponse.usersComparisons : [])
+         .filter((window: any) => window.startDate === performanceGA4SummaryResponse?.overviewStartDate && window.endDate === baselineDate);
+-      const previous = periods.length === 1 ? periods[0]?.[metricName] : null;
++      let previous = periods.length === 1 ? periods[0]?.[metricName] : null;
++      // Older exact native periods are also saved in the existing platform snapshots.
++      // Never substitute their rolling aggregate totals or an adjacent reporting date.
++      if (metricName === "sessions" && periods.length === 0 && !displayedComparisonDataError && !displayedComparisonDataPlaceholder
++        && !performanceGA4SummaryError && !performanceGA4ConnectionsError && performanceGA4Connections.length === 1 && campaign?.id === campaignId) {
++        const savedSessions = (snapshot: any, endDate: string): number | null => {
++          const proof = snapshot?.metrics?.performanceSummaryVerification;
++          const window = proof?.nativeFinancialWindow;
++          const startDate = performanceGA4SummaryResponse?.overviewStartDate;
++          if (snapshot?.campaignId !== campaignId || snapshot?.snapshotType !== "platform_sync"
++            || !/^ga4_refresh_work_v1:[0-9a-f-]{36}$/.test(String(snapshot?.notes || ""))
++            || proof?.version !== 1 || proof.campaignId !== campaignId || proof.propertyId !== performanceGA4PropertyId
++            || proof.currency !== campaign.currency || proof.campaignFilter !== campaign.ga4CampaignFilter
++            || proof.usersDefinition !== "ga4_totalUsers_distinct_v1"
++            || window?.startDate !== startDate || window?.endDate !== endDate || window?.dataThroughDate !== endDate
++            || window?.reportingTimeZone !== performanceReportingTimeZone
++            || proof.distinctUsers?.startDate !== startDate || proof.distinctUsers?.endDate !== endDate) return null;
++          return getGA4PeriodTraffic({ meta: { propertyId: proof.propertyId, distinctUsers: proof.distinctUsers } }, startDate, endDate)?.sessions ?? null;
++        };
++        if (savedSessions(displayedComparisonData?.current, dataThroughDate) === current) {
++          previous = savedSessions(displayedComparisonData?.previous, baselineDate);
++        }
++      }
+       return Number.isSafeInteger(current) && Number.isSafeInteger(previous) && previous >= 0
+         ? { current, previous, baselineDate } : null;
+     }

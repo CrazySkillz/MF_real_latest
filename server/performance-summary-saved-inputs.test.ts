@@ -110,7 +110,7 @@ describe("Performance Summary revenue loading order", () => {
       let captured: any;
       compile(slice("const { data: performanceGA4RevenueResponse", "const { data: outcomeTotals"), {
         campaignId: "campaign", campaign, performanceGA4PropertyId: "123", performanceGA4FinancialEndDate: "2026-11-18", demoMode: false,
-        performanceGA4SummaryResponse: { reportingTimeZone: "Europe/Amsterdam" }, keepPreviousData, fetch,
+        performanceGA4SummaryResponse: { reportingTimeZone: "Europe/Amsterdam" }, keepPreviousData, fetch, PERFORMANCE_SUMMARY_REFRESH_MS: 30000,
         useQuery: (value: any) => { captured = value; return {}; },
       });
       return captured;
@@ -127,7 +127,7 @@ describe("Performance Summary revenue loading order", () => {
       expect(fetch).not.toHaveBeenCalled();
       observer.setOptions(options({ id: "campaign", currency: "EUR" }));
       await vi.waitFor(() => expect(observer.getCurrentResult().status).toBe("success"));
-      expect(observer.getCurrentResult().data).toEqual({ native, imported });
+      expect(observer.getCurrentResult().data).toEqual({ native, imported, snapshot: published.snapshot });
       expect(fetch).toHaveBeenCalledTimes(3);
       expect(fetch.mock.calls.filter(([url]) => url.includes("/ga4-to-date?"))[0][0]).toContain("readOnly=1");
     } finally { stop(); client.clear(); }
@@ -142,7 +142,7 @@ describe("Performance Summary revenue loading order", () => {
       expect(observer.getCurrentResult().error?.message).toBe("Revenue is awaiting a successful aligned refresh");
       observer.setOptions(options({ id: "campaign", currency: "EUR" }));
       await vi.waitFor(() => expect(observer.getCurrentResult().status).toBe("success"));
-      expect(observer.getCurrentResult().data).toEqual({ native, imported });
+      expect(observer.getCurrentResult().data).toEqual({ native, imported, snapshot: published.snapshot });
       expect(fetch).toHaveBeenCalledTimes(6);
     } finally { stop(); client.clear(); }
   });

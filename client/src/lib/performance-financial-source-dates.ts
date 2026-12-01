@@ -45,3 +45,35 @@ export const datedNativeRevenueResponsesCompatible = (current: any, prior: any):
   if (!currentMetric) return currentRevenue === 0 && !priorMetric && priorRevenue === 0;
   return priorMetric === currentMetric || (!priorMetric && priorRevenue === 0);
 };
+
+// Financial snapshots are campaign-scoped. Only use their native-only revenue
+// when both publications have the same verified window and no imported sources.
+export const savedNativeRevenueComparison = (current: any, prior: any, campaignId: string, date: string, activeIds: string[] | null): number | null => {
+  if (!campaignId || !/^\d{4}-\d{2}-\d{2}$/.test(date) || activeIds?.length !== 0 || current?.native?.success !== true
+    || current.native.revenueMetric !== "totalRevenue" || !current.native.propertyId || date > current.native.endDate) return null;
+  const valid = (response: any, endDate: string): boolean => {
+    const row = response?.snapshot, financial = row?.metrics?.financialDaily, publication = row?.metrics?.revenuePublication;
+    const window = financial?.currentValueWindow, revenue = financial?.inputs?.revenue, imported = response?.imported;
+    return row?.campaignId === campaignId && row?.snapshotType === "financial_daily" && row?.reportingDate === endDate
+      && financial?.version === "financial_daily_snapshot_v1" && financial.currency === current.native.currencyCode
+      && window?.mode === "initial_import_to_latest_available_day" && window.startDate === current.native.startDate
+      && window.endDate === endDate && window.dataThroughDate === endDate && window.startDate <= endDate
+      && (!window.nativeDataThroughDate || window.nativeDataThroughDate === endDate)
+      && !!window.reportingTimeZone && window.reportingTimeZone === current.snapshot?.metrics?.financialDaily?.currentValueWindow?.reportingTimeZone
+      && revenue?.available === true && JSON.stringify(revenue.sources) === '["ga4"]'
+      && typeof revenue.value === "string" && /^-?(?:0|[1-9]\d{0,7})(?:\.\d{1,2})?$/.test(revenue.value)
+      && publication?.version === 1 && publication.reportingDate === endDate && publication.workId?.length > 0
+      && Array.isArray(publication.pendingSourceIds) && publication.pendingSourceIds.length === 0
+      && publication.sources && Object.keys(publication.sources).length === 0
+      && Array.isArray(publication.display?.sources) && publication.display.sources.length === 0
+      && typeof publication.display.nativeRevenue === "number" && Number.isFinite(publication.display.nativeRevenue)
+      && Number(publication.display.nativeRevenue.toFixed(2)) === Number(revenue.value)
+      && imported?.success === true && imported.platformContext === "ga4" && imported.endDate === endDate
+      && imported.currency === financial.currency && imported.totalRevenue === 0
+      && Array.isArray(imported.sourceIds) && imported.sourceIds.length === 0;
+  };
+  if (!valid(current, current.native.endDate) || !valid(prior, date)
+    || typeof current.native.totals?.revenue !== "number" || !Number.isFinite(current.native.totals.revenue)
+    || Number(current.native.totals.revenue.toFixed(2)) !== Number(current.snapshot.metrics.financialDaily.inputs.revenue.value)) return null;
+  return Number(prior.snapshot.metrics.financialDaily.inputs.revenue.value);
+};

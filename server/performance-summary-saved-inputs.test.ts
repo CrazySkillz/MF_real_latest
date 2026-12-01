@@ -5,6 +5,7 @@ import { resolvePerformanceLiveMetricValue, buildPerformanceRecommendedActions }
 import { isGA4FinancialTotalsCandidate } from "../shared/ga4-financial-source";
 import { QueryClient, QueryObserver, keepPreviousData } from "@tanstack/react-query";
 import { getGA4ReportingDateWindow } from "./utils/reporting-timezone";
+import { getGA4PeriodTraffic } from "../shared/ga4-traffic-window";
 
 const page = readFileSync("client/src/pages/campaign-performance.tsx", "utf8");
 const compile = (code: string, values: Record<string, any>) => new Function(...Object.keys(values),
@@ -22,10 +23,14 @@ const savedEndDate = (response: any, placeholder = false) => compile(
   { performanceGA4SummaryResponse: response, performanceGA4SummaryPlaceholder: placeholder });
 const calendarDate = compile(slice("const getPerformanceCalendarDate =", "const resolveSpendComparisonEndDate =") + "return getPerformanceCalendarDate;", {});
 const comparisonDate = compile(slice("const resolveSpendComparisonEndDate =", "const formatCompletedReportingDate =") + "return resolveSpendComparisonEndDate;", {});
-const movement = (response: any, metric = "sessions", range = "7d", today = "2026-11-18") => compile(
+const movement = (response: any, metric = "sessions", range = "7d", today = "2026-11-18", saved: Record<string, any> = {}) => compile(
   slice("const getGA4MovementComparison =", "// Calculate what's changed") + "return getGA4MovementComparison(metric);",
   { performanceGA4SummaryResponse: response, performanceGA4FinancialEndDate: savedEndDate(response), performanceComparisonDate: today, timeRange: range,
-    resolveSpendComparisonEndDate: compile(slice("const resolveSpendComparisonEndDate =", "const formatCompletedReportingDate =") + "return resolveSpendComparisonEndDate;", {}), metric });
+    resolveSpendComparisonEndDate: compile(slice("const resolveSpendComparisonEndDate =", "const formatCompletedReportingDate =") + "return resolveSpendComparisonEndDate;", {}), metric,
+    displayedComparisonData: null, displayedComparisonDataError: false, displayedComparisonDataPlaceholder: false,
+    performanceGA4SummaryError: false, performanceGA4ConnectionsError: false, performanceGA4Connections: [],
+    campaign: null, campaignId: "campaign", performanceGA4PropertyId: "123", performanceReportingTimeZone: "Europe/Amsterdam",
+    getGA4PeriodTraffic, ...saved });
 
 describe("Performance Summary saved publication boundary", () => {
   it.each(["2026-11-18T22:59:59Z", "2026-11-18T23:00:00Z", "2026-11-19T06:59:59Z"])("preserves saved totals while calendar comparisons advance at campaign midnight: %s", now => {
@@ -189,6 +194,84 @@ describe("Performance Summary saved traffic comparisons", () => {
     expect(movement(data, "conversions")).toBeNull();
     data.providerRefreshWarning = "incomplete";
     expect(movement(data)).toBeNull();
+  });
+});
+
+describe("Recent Movement exact saved Sessions fallback", () => {
+  const setup = () => {
+    const snapshot = (endDate: string, sessions: number) => ({
+      campaignId: "campaign", snapshotType: "platform_sync", notes: "ga4_refresh_work_v1:11111111-1111-4111-8111-111111111111",
+      metrics: { ga4: { sessions: 116 }, performanceSummary: { totals: { sessions: { value: 116 } } }, performanceSummaryVerification: {
+        version: 1, campaignId: "campaign", propertyId: "123", currency: "EUR", campaignFilter: '["coffee_bags","served_here"]',
+        usersDefinition: "ga4_totalUsers_distinct_v1",
+        nativeFinancialWindow: { startDate: "2026-09-04", endDate, dataThroughDate: endDate, reportingTimeZone: "Europe/Amsterdam" },
+        distinctUsers: { version: 1, metric: "totalUsers", propertyId: "123", startDate: "2026-09-04", endDate,
+          sessionTotalsVersion: 1, sessions, total: 11, engagedSessions: 96, engagementRate: 0.72 },
+      } },
+    });
+    return { campaign: { id: "campaign", currency: "EUR", ga4CampaignFilter: '["coffee_bags","served_here"]' },
+      performanceGA4Connections: [{ propertyId: "123" }],
+      displayedComparisonData: { current: snapshot("2026-11-18", 4472), previous: snapshot("2026-11-17", 4472) },
+    };
+  };
+  const compare = (saved = setup(), response: any = summary()) => movement(response, "sessions", "24h", "2026-11-18", saved);
+  it("uses native full-period Sessions, never rolling snapshot totals, with no change to current values", () => {
+    const saved = setup(), response = summary(), before = structuredClone({ saved, response });
+    expect(compare(saved, response)).toEqual({ current: 4472, previous: 4472, baselineDate: "2026-11-17" });
+    expect({ saved, response }).toEqual(before);
+  });
+  it("preserves zero baselines, native comparison priority, and unrelated metrics", () => {
+    const saved = setup(); saved.displayedComparisonData.previous.metrics.performanceSummaryVerification.distinctUsers.sessions = 0;
+    expect(compare(saved)?.previous).toBe(0);
+    expect(movement(summary(), "sessions", "7d", "2026-11-18", saved)?.previous).toBe(4329);
+    expect(movement(summary(), "users", "24h", "2026-11-18", saved)).toBeNull();
+    expect(movement(summary(), "conversions", "24h", "2026-11-18", saved)?.previous).toBe(440);
+  });
+  it.each([null, "4472", -1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1])("rejects invalid prior Sessions %s", value => {
+    const saved: any = setup(); saved.displayedComparisonData.previous.metrics.performanceSummaryVerification.distinctUsers.sessions = value;
+    expect(compare(saved)).toBeNull();
+  });
+  it.each([
+    ["snapshot campaign", "campaignId", "other"], ["snapshot type", "snapshotType", "daily"], ["unproven publication", "notes", ""],
+    ["proof version", "metrics.performanceSummaryVerification.version", 0],
+    ["proof campaign", "metrics.performanceSummaryVerification.campaignId", "other"],
+    ["property", "metrics.performanceSummaryVerification.propertyId", "456"],
+    ["currency", "metrics.performanceSummaryVerification.currency", "USD"],
+    ["scope", "metrics.performanceSummaryVerification.campaignFilter", '["other"]'],
+    ["definition", "metrics.performanceSummaryVerification.usersDefinition", "summed"],
+    ["start", "metrics.performanceSummaryVerification.nativeFinancialWindow.startDate", "2026-10-01"],
+    ["older cutoff", "metrics.performanceSummaryVerification.nativeFinancialWindow.endDate", "2026-11-16"],
+    ["data cutoff", "metrics.performanceSummaryVerification.nativeFinancialWindow.dataThroughDate", "2026-11-16"],
+    ["timezone", "metrics.performanceSummaryVerification.nativeFinancialWindow.reportingTimeZone", "Europe/London"],
+    ["native start", "metrics.performanceSummaryVerification.distinctUsers.startDate", "2026-10-01"],
+    ["native end", "metrics.performanceSummaryVerification.distinctUsers.endDate", "2026-11-16"],
+    ["native property", "metrics.performanceSummaryVerification.distinctUsers.propertyId", "456"],
+    ["native version", "metrics.performanceSummaryVerification.distinctUsers.sessionTotalsVersion", 0],
+    ["missing proof", "metrics.performanceSummaryVerification", null],
+  ])("rejects a mismatched or unavailable %s", (_label, path, value) => {
+    const saved: any = setup(), keys = String(path).split(".");
+    let node = saved.displayedComparisonData.previous;
+    for (const key of keys.slice(0, -1)) node = node[key];
+    node[keys.at(-1)!] = value;
+    expect(compare(saved)).toBeNull();
+  });
+  it.each(["displayedComparisonDataError", "displayedComparisonDataPlaceholder", "performanceGA4SummaryError", "performanceGA4ConnectionsError"])("withholds a cached comparison on %s and recovers", flag => {
+    const saved = setup(); expect(compare({ ...saved, [flag]: true })).toBeNull(); expect(compare(saved)?.previous).toBe(4472);
+  });
+  it("rejects absent, stale or foreign current snapshots and ambiguous connections", () => {
+    for (const side of ["current", "previous"] as const) {
+      const saved: any = setup(); saved.displayedComparisonData[side] = null; expect(compare(saved)).toBeNull();
+    }
+    const saved = setup(); saved.displayedComparisonData.current.metrics.performanceSummaryVerification.distinctUsers.sessions = 4473;
+    expect(compare(saved)).toBeNull();
+    expect(compare({ ...setup(), performanceGA4Connections: [{ propertyId: "123" }, { propertyId: "456" }] })).toBeNull();
+    expect(compare({ ...setup(), campaign: { ...setup().campaign, id: "other" } })).toBeNull();
+  });
+  it("does not hide duplicate or invalid exact native comparison windows with the fallback", () => {
+    const response: any = summary(); response.usersComparisons = [{ startDate: "2026-09-04", endDate: "2026-11-17", sessions: null }];
+    expect(compare(setup(), response)).toBeNull();
+    response.usersComparisons[0].sessions = 4472; response.usersComparisons.push({ ...response.usersComparisons[0] });
+    expect(compare(setup(), response)).toBeNull();
   });
 });
 

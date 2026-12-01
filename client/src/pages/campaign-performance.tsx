@@ -1731,12 +1731,6 @@ export default function CampaignPerformanceSummary() {
                       </div>
                     </div>
                     <div className="flex flex-wrap items-center gap-3">
-                      <Link href={`/campaigns/${campaign.id}/trend-analysis`}>
-                        <Button variant="outline" size="sm">
-                          <TrendingUp className="w-4 h-4 mr-2" />
-                          View Trend Analysis
-                        </Button>
-                      </Link>
                       <Select value={selectedTimeRange} disabled={recentMovementSelectionPending} onValueChange={(value: '24h' | '7d' | '30d') => setSelectedTimeRange(value)}>
                       <SelectTrigger className="w-[320px]">
                         <SelectValue />

@@ -1,5 +1,5 @@
 {
-  "expectedCommit": "18d583820496829cafac440b857e1ef4a1a23628",
+  "expectedCommit": "2b9cc95a0afc98bdbcf7e1c7d46edc0e0c289ec1",
   "files": [
     {
       "path": "client/src/components/AddRevenueWizardModal.tsx",
@@ -49,7 +49,7 @@
     {
       "path": "client/src/pages/ga4-metrics.tsx",
       "before": "88c671da80aee74bb37aeec5cec11a4280c1240bf4bb14dd644b691f37ada83f",
-      "after": "7143589176e7c069338ffe4f9d7aac391ab52554c96cbcb55d0e11477609fe3f"
+      "after": "a45dce267493bcc0d24528f1363b062b52ef0b3f1b0db749da2dd5adfd3099ad"
     },
     {
       "path": "client/src/pages/reports.tsx",
@@ -84,7 +84,7 @@
     {
       "path": "server/ga4-scheduled-report-pdf.ts",
       "before": "53c136ffec1baa6f92c3d5df66abbbfb2f62a6d4a79a78ca7277bd3a941324d9",
-      "after": "8efd582fddc0bcd1d515dca678a47a07dc47a34c053012dbb06625565f8d59bf"
+      "after": "c4b642415cf4575fcaa479957b628ea7ccbf12becb2086b822eca570193aff0d"
     },
     {
       "path": "server/ga4-source-verification.ts",
@@ -104,7 +104,7 @@
     {
       "path": "server/routes-oauth.ts",
       "before": "0e143baad7f24581a5fd9e6136f683bf558aae37a5dd0d6d6ef047ed6d6c520e",
-      "after": "eb6b752fb5945aebed84b7408d06a674d0034ef14eae348613727b7f67ac4bdd"
+      "after": "59b6eb632577b56eb6aa3641ec842335de5680a78a49b87237f3a336527c1d78"
     },
     {
       "path": "server/scheduler.ts",
@@ -249,7 +249,7 @@
     {
       "path": "server/storage.ts",
       "before": "37c95feaec64ffe933cad258c82b84e137646152f64a36ef3267cd5e45e3a4f1",
-      "after": "d1c3ddf2126cc59a62d21c0e29ff58f43bc6ba859b0a7ec6d6af575ef4306ecb"
+      "after": "82e0b80654ef64e5e8b25fb2a1fcbb8d38a0d7670997a3002cd1ad88c583efc3"
     },
     {
       "path": "server/utils/shopify-provider.ts",

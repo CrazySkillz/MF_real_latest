@@ -105,7 +105,7 @@ export default function HomePage() {
                           <Building2 className="w-6 h-6 text-accent-foreground" />
                         </div>
                         <div className="min-w-0">
-                          <p className="font-semibold text-foreground truncate">{client.name}</p>
+                          <p className="font-semibold text-foreground whitespace-normal break-words">{client.name}</p>
                           <p className="text-xs text-muted-foreground/70 mt-1">
                             Added {formatDistanceToNow(new Date(client.createdAt), { addSuffix: true })}
                           </p>

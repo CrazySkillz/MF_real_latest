@@ -11179,7 +11179,7 @@ index 9bbf8e84..c9280c54 100644
          }
 
 diff --git a/client/src/pages/ga4-metrics.tsx b/client/src/pages/ga4-metrics.tsx
-index c3972963..ec758e60 100644
+index c3972963..b14f7c85 100644
 --- a/client/src/pages/ga4-metrics.tsx
 +++ b/client/src/pages/ga4-metrics.tsx
 @@ -2384,9 +2384,11 @@ export default function GA4Metrics() {
@@ -11205,3 +11205,11 @@ index c3972963..ec758e60 100644
        );
        const json = await resp.json().catch(() => null);
        if (!resp.ok || !json || json?.success === false) {
+@@ -6694,6 +6696,7 @@ export default function GA4Metrics() {
+     (!!campaignId &&
+       ga4ConnectionUsable &&
+       !!selectedGA4PropertyId &&
++      activeTab !== "kpis" && activeTab !== "benchmarks" &&
+       !ga4ToDateResp &&
+       (ga4ToDateLoading || (!ga4Metrics && (ga4Loading || breakdownLoading))));
+   const ga4SummaryTotalsInitializing =

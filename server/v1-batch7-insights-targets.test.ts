@@ -210,12 +210,13 @@ describe("Insights report history and channel context", () => {
     expect(payload.insightsItems.filter((i: any) => i.category === "targets").map((i: any) => i.recommendation).join(" ")).not.toContain("search / paid");
     expect(payload.financialRevenue).toBe(1400);
   });
-  it("uses campaign creation dates for trends without truncating cumulative target values", async () => {
+  it("uses saved imported history for trends and targets even when campaign creation is later", async () => {
     contextFixture(); fixture.campaign.createdAt = "2026-10-15T23:30:00Z";
     const payload = await pdf.buildGA4ReportPayload(report());
-    expect(payload.insightsRollups.rows.map((r: any) => r.date)).toEqual(["2026-10-16", "2026-10-17", "2026-10-18"]);
+    expect(payload.insightsRollups.rows.map((r: any) => r.date)).toEqual(fixture.rows.map((r: any) => r.date));
+    expect(payload.insightsRollups.rows).toHaveLength(14);
     expect(payload.platformKPIs[0].currentValue).toBe("1400"); expect(payload.financialRevenue).toBe(1400);
-    expect(titles(payload).some((title: string) => title.startsWith("Top channel:"))).toBe(false);
+    expect(titles(payload)).toContain("Top channel: search / paid (80% of sessions)");
   });
   it.each([0, -100])("does not name a revenue-leading channel when native revenue is %s per day", async revenue => {
     contextFixture();

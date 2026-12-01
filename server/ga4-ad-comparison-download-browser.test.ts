@@ -163,9 +163,9 @@ describe("Ad Comparison precision through the real Reports page", () => {
       else if (url.pathname.endsWith("/ga4-to-date")) data = { success: true, propertyId: "123", startDate: start, endDate: day, currencyCode: "EUR", revenueMetric: "totalRevenue", totals };
       else if (url.pathname.endsWith("/ga4-landing-pages") || url.pathname.endsWith("/ga4-conversion-events")) data = { success: true, propertyId: "123", startDate: start, endDate: day, lastUpdated: updatedAt, rows: [] };
       else if (url.pathname.includes("/platforms/google_analytics/")) data = contextKind === "background-read" && url.pathname.endsWith("/reports")
-        ? [{ id: "saved-ads", name: "Saved Ad Comparison", reportType: "ads", createdAt: updatedAt, configuration: JSON.stringify({ sections: { ads: true } }) }]
+        ? [{ id: "saved-ads", campaignId: "a", platformType: "google_analytics", name: "Saved Ad Comparison", reportType: "ads", createdAt: updatedAt, configuration: JSON.stringify({ sections: { ads: true } }) }]
         : ["landing-pages", "conversion-events"].includes(contextKind) && url.pathname.endsWith("/reports")
-          ? [{ id: "saved-overview", name: "Saved Overview", reportType: "overview", createdAt: updatedAt, configuration: JSON.stringify({ sections: { overview: true } }) }] : [];
+          ? [{ id: "saved-overview", campaignId: "a", platformType: "google_analytics", name: "Saved Overview", reportType: "overview", createdAt: updatedAt, configuration: JSON.stringify({ sections: { overview: true } }) }] : [];
       else if (url.pathname === "/api/hubspot/a/pipeline-proxy" && pipelineJourney) data = { success: true, sourceId: "hubspot", pipelineEnabled: true, mode: "current_stage", currency: "EUR", lastUpdatedAt: updatedAt, totalToDate: 3200, pipelineStageLabel: "Contract Sent", pipelineValueRevenueTotals: [{ campaignValue: "yesop_prospecting", revenue: 3200 }] };
       else if (url.pathname.endsWith("/revenue-sources")) data = { success: true, sources: sources.map(source => ({ ...source, isActive: true, currency: "EUR", materializedRevenueStatus: "available", lastTotalRevenue: source.revenue, completedDayRevenue: source.revenue, mappingConfig: pipelineJourney && source.id === "hubspot" ? { pipelineEnabled: true, pipelineStageLabel: "Contract Sent", selectedValues: ["yesop_prospecting"] } : null,
         ...(contextKind === "published-sources" ? { publicationStatus: "published", publicationHash: source.id + "-saved" } : {}),
@@ -222,8 +222,8 @@ describe("Ad Comparison precision through the real Reports page", () => {
         expect(bytes.toString("latin1")).not.toContain("EUR 80,433.86");
       }
       if (pipelineJourney) {
-        expect(bytes.toString("latin1")).toContain("OVERALL CONVERSION RATE");
-        expect(bytes.toString("latin1")).toContain("8%");
+        expect(bytes.toString("latin1")).toContain("HIGHEST CONVERSION RATE");
+        expect(bytes.toString("latin1")).toContain("8.14%");
         expect(bytes.toString("latin1")).toContain("4.62%");
         expect(bytes.toString("latin1")).not.toContain("EUR 7,653.95");
       }

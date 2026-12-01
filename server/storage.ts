@@ -511,9 +511,9 @@ export interface IStorage {
   getPlatformReports(platformType: string, campaignId?: string): Promise<LinkedInReport[]>;
   getScheduledPlatformReports(platformTypes?: string[]): Promise<LinkedInReport[]>;
   createPlatformReport(report: any): Promise<LinkedInReport>;
-  createCampaignDeepDivePlatformReport(report: any, limits: CampaignDeepDiveReportLimits): Promise<CampaignDeepDiveReportWriteResult>;
+  createCampaignDeepDivePlatformReport(report: any, limits: CampaignDeepDiveReportLimits, platformType?: "campaign_deepdive" | "google_analytics"): Promise<CampaignDeepDiveReportWriteResult>;
   updatePlatformReport(id: string, report: any): Promise<LinkedInReport | undefined>;
-  updateCampaignDeepDivePlatformReport(id: string, campaignId: string, report: any, limits: CampaignDeepDiveReportLimits): Promise<CampaignDeepDiveReportWriteResult>;
+  updateCampaignDeepDivePlatformReport(id: string, campaignId: string, report: any, limits: CampaignDeepDiveReportLimits, platformType?: "campaign_deepdive" | "google_analytics"): Promise<CampaignDeepDiveReportWriteResult>;
   deletePlatformReport(id: string): Promise<boolean>;
 
   // Custom Integrations
@@ -6438,17 +6438,18 @@ export class DatabaseStorage implements IStorage {
     return this.createLinkedInReport(report);
   }
 
-  async createCampaignDeepDivePlatformReport(report: any, limits: CampaignDeepDiveReportLimits): Promise<CampaignDeepDiveReportWriteResult> {
+  async createCampaignDeepDivePlatformReport(report: any, limits: CampaignDeepDiveReportLimits, platformType: "campaign_deepdive" | "google_analytics" = "campaign_deepdive"): Promise<CampaignDeepDiveReportWriteResult> {
     const campaignId = String(report?.campaignId || "").trim();
+    if (!["campaign_deepdive", "google_analytics"].includes(platformType)) throw new Error("Unsupported limited report platform");
     if (!campaignId) throw new Error("Campaign DeepDive report campaign is required");
     return await db.transaction(async (tx: any) => {
-      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`campaign_deepdive_reports:${campaignId}`}, 0))`);
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`${platformType}_reports:${campaignId}`}, 0))`);
       const existingReports = await tx.select({
         status: linkedinReports.status,
         scheduleEnabled: linkedinReports.scheduleEnabled,
       }).from(linkedinReports).where(and(
         eq(linkedinReports.campaignId, campaignId),
-        eq(linkedinReports.platformType, "campaign_deepdive"),
+        eq(linkedinReports.platformType, platformType),
       ));
       const nextStatus = String(report?.status || "active");
       const change = {
@@ -6461,7 +6462,7 @@ export class DatabaseStorage implements IStorage {
       const [created] = await tx.insert(linkedinReports).values({
         ...report,
         campaignId,
-        platformType: "campaign_deepdive",
+        platformType,
       }).returning();
       if (!created) throw new Error("Campaign DeepDive report creation failed");
       return { report: created, limitCode: null };
@@ -6473,18 +6474,19 @@ export class DatabaseStorage implements IStorage {
     return this.updateLinkedInReport(id, report);
   }
 
-  async updateCampaignDeepDivePlatformReport(id: string, campaignId: string, report: any, limits: CampaignDeepDiveReportLimits): Promise<CampaignDeepDiveReportWriteResult> {
+  async updateCampaignDeepDivePlatformReport(id: string, campaignId: string, report: any, limits: CampaignDeepDiveReportLimits, platformType: "campaign_deepdive" | "google_analytics" = "campaign_deepdive"): Promise<CampaignDeepDiveReportWriteResult> {
     const normalizedCampaignId = String(campaignId || "").trim();
+    if (!["campaign_deepdive", "google_analytics"].includes(platformType)) throw new Error("Unsupported limited report platform");
     if (!normalizedCampaignId) throw new Error("Campaign DeepDive report campaign is required");
     return await db.transaction(async (tx: any) => {
-      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`campaign_deepdive_reports:${normalizedCampaignId}`}, 0))`);
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`${platformType}_reports:${normalizedCampaignId}`}, 0))`);
       const campaignReports = await tx.select({
         id: linkedinReports.id,
         status: linkedinReports.status,
         scheduleEnabled: linkedinReports.scheduleEnabled,
       }).from(linkedinReports).where(and(
         eq(linkedinReports.campaignId, normalizedCampaignId),
-        eq(linkedinReports.platformType, "campaign_deepdive"),
+        eq(linkedinReports.platformType, platformType),
       ));
       const current = campaignReports.find((candidate: any) => String(candidate.id) === String(id));
       if (!current) return { report: undefined, limitCode: null };
@@ -6508,7 +6510,7 @@ export class DatabaseStorage implements IStorage {
         .where(and(
           eq(linkedinReports.id, id),
           eq(linkedinReports.campaignId, normalizedCampaignId),
-          eq(linkedinReports.platformType, "campaign_deepdive"),
+          eq(linkedinReports.platformType, platformType),
         ))
         .returning();
       return { report: updated || undefined, limitCode: null };

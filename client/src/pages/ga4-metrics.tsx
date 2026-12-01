@@ -975,7 +975,15 @@ export default function GA4Metrics() {
       const resp = await fetch(`/api/platforms/google_analytics/reports?campaignId=${encodeURIComponent(String(campaignId))}`);
       const json = await resp.json().catch(() => null);
       if (!resp.ok) throw new Error(json?.message || "Failed to load saved reports");
-      if (!Array.isArray(json)) throw new Error("Invalid saved reports response");
+      if (!Array.isArray(json) || json.some((row: any) => !row || typeof row !== "object" ||
+        typeof row.id !== "string" || !row.id || typeof row.name !== "string" ||
+        row.campaignId !== campaignId || row.platformType !== "google_analytics" ||
+        !["overview", "kpis", "benchmarks", "ads", "insights", "custom"].includes(row.reportType) ||
+        ["description", "configuration", "status", "scheduleFrequency", "scheduleTime", "scheduleTimeZone", "quarterTiming"].some(key => row[key] != null && typeof row[key] !== "string") ||
+        (row.scheduleEnabled != null && typeof row.scheduleEnabled !== "boolean") ||
+        (row.scheduleRecipients != null && (!Array.isArray(row.scheduleRecipients) || row.scheduleRecipients.some((value: any) => typeof value !== "string"))) ||
+        ["createdAt", "updatedAt", "lastSentAt"].some(key => row[key] != null && (typeof row[key] !== "string" || !Number.isFinite(Date.parse(row[key])))) ||
+        ["scheduleDayOfWeek", "scheduleDayOfMonth"].some(key => row[key] != null && !Number.isInteger(row[key])))) throw new Error("Invalid saved reports response");
       return json;
     },
   });
@@ -3949,7 +3957,7 @@ export default function GA4Metrics() {
           `Revenue, Spend, ROAS, ROI and CPA: ${overviewFinancialReportingDate ? `Data through ${formatReportingDateLabel(overviewFinancialReportingDate)} (${overviewFinancialReportingTimeZone})` : "Reporting date unavailable"}. Last successful update: ${overviewFinancialUpdatedAt}. Applies to available figures.`,
           ...(overviewFinancialReportingDate && overviewFinancialWindow?.startDate ? [`Financial GA4 inputs cover ${formatReportingDateLabel(overviewFinancialWindow.startDate)} through ${formatReportingDateLabel(overviewFinancialWindow.nativeDataThroughDate || overviewFinancialReportingDate)}. Imported Revenue and Spend include eligible source history saved through ${formatReportingDateLabel(overviewFinancialReportingDate)}, which may start earlier.`] : []),
         ] : []),
-        `Scheduled refreshes: ${overviewRefreshSchedule}. Each refresh checks data through the previous day; today's activity is excluded.`,
+        `Scheduled refreshes: ${overviewRefreshSchedule}. ${ga4ProvisionalNotice(ga4DailyResp?.reportingMode) || "Each refresh checks data through the previous day; today's activity is excluded."}`,
         "Recent figures are provisional: GA4 processing can take 24-48 hours, sometimes longer. Conversion attribution can change for up to 12 days after the event. Later refreshes can revise earlier figures and ratios that use GA4 data.",
         ga4RefreshStatusText,
         ...(overviewVisibleDataUsingLastGoodData ? ["Some Overview data could not refresh. Last successful values remain visible where available; unavailable values are marked."] : []),
@@ -4108,7 +4116,7 @@ export default function GA4Metrics() {
       if (includeOverviewLandingPages) addSimpleTable(
         "Landing Pages",
         ["LANDING PAGE", "SOURCE/MEDIUM", "SESSIONS", "USERS", "CONVERSIONS", "CONV. RATE"],
-        (Array.isArray(ga4LandingPages?.rows) ? ga4LandingPages.rows : []).slice(0, 20).map((r: any) => [
+        (Array.isArray(ga4LandingPages?.rows) ? ga4LandingPages.rows : []).map((r: any) => [
           String(r?.landingPage || "(not set)"),
           `${String(r?.source || "(not set)")}/${String(r?.medium || "(not set)")}`,
           formatNumber(Number(r?.sessions || 0)),
@@ -4220,6 +4228,25 @@ export default function GA4Metrics() {
             doc.setFontSize(6.5); doc.setFont("helvetica", "normal"); doc.setTextColor(...C.textSec); doc.text(detail, x + 13, cardY + 20);
           });
           y += 60;
+          const unitRankings = selectGA4UnitsSoldCards(ga4Breakdown, { campaignId: campaignId || "", propertyId: selectedGA4PropertyId, startDate: String(ga4Breakdown?.startDate || ""), endDate: String(ga4Breakdown?.endDate || ""), campaignNames: chartSummaryRows.map(row => row.name) });
+          if (unitRankings.length === 2) {
+            const names = unitRankings.map((ranking: any) => doc.splitTextToSize(ranking.names.join(", "), colW - 10) as string[]);
+            const cardH = 22 + Math.max(...names.map((lines: string[]) => lines.length)) * 4;
+            checkPage(cardH + 10);
+            unitRankings.forEach((ranking: any, index: number) => {
+              const x = MX + index * (colW + 4);
+              doc.setFillColor(...C.white); doc.setDrawColor(...C.cardBorder);
+              doc.roundedRect(x, y, colW, cardH, 3, 3, "FD");
+              doc.setFontSize(7); doc.setFont("helvetica", "bold"); doc.setTextColor(...C.text);
+              doc.text(ranking.title, x + 5, y + 7);
+              doc.setFontSize(8); doc.setFont("helvetica", "normal");
+              doc.text(names[index], x + 5, y + 13);
+              doc.text(`${ranking.units} ${ranking.units === 1 ? "unit" : "units"} sold`, x + 5, y + cardH - 5);
+            });
+            y += cardH + 5;
+            doc.setFontSize(6.5); doc.setTextColor(...C.textSec);
+            doc.text("GA4 items purchased - attributed by session campaign", MX + 4, y); y += 6;
+          }
         }
 
         if (includeAdsTopCampaigns) {
@@ -4265,23 +4292,6 @@ export default function GA4Metrics() {
             y += 58;
           }
 
-          const adSummaryCards: [string, string][] = [
-            [selectedMetric === "revenue" ? "Campaign Breakdown Revenue" : selectedMetric === "conversionRate" ? "Overall Conversion Rate" : `Total ${metricLabels[selectedMetric] || selectedMetric}`, fmtMetricValue(selectedMetric, totalMetric)],
-            ["Campaigns Compared", String(sortedByMetric.length)],
-          ];
-          const sumW = (CW - 4) / 2;
-          checkPage(24);
-          for (let i = 0; i < adSummaryCards.length; i++) {
-            const [lbl, val] = adSummaryCards[i];
-            const cx = MX + i * (sumW + 4);
-            doc.setFillColor(...C.white); doc.setDrawColor(...C.cardBorder);
-            doc.roundedRect(cx, y, sumW, 18, 3, 3, "FD");
-            doc.setFontSize(6.5); doc.setFont("helvetica", "normal"); doc.setTextColor(...C.textTert);
-            doc.text(trunc(lbl.toUpperCase(), 30), cx + 5, y + 6);
-            doc.setFontSize(10); doc.setFont("helvetica", "bold"); doc.setTextColor(...C.text);
-            doc.text(trunc(val, 22), cx + 5, y + 13);
-          }
-          y += 24;
           if (selectedMetric === "users") {
             doc.setFontSize(6.5); doc.setFont("helvetica", "normal"); doc.setTextColor(...C.textTert);
             doc.text("Users are distinct within each campaign and period; campaign counts can overlap.", MX + 5, y - 2);
@@ -4334,6 +4344,7 @@ export default function GA4Metrics() {
               label: "GA4 Revenue (Imported to Date)",
               amount: fC(adComparisonNativeRevenue),
             },
+            ...(adComparisonNativeCampaignRevenueRows || []).map(row => ({ label: `GA4 - ${row.name}`, amount: fC(row.revenue) })),
             ...revenueDisplaySources.filter((source: any) => Number(source.revenue) !== 0).map((source: any) => (
                 {
                   label: String(source.displayName || source.sourceType || "Source"),
@@ -4463,7 +4474,7 @@ export default function GA4Metrics() {
         y += 3;
       }
 
-      if (includeInsightsTrends && trendSorted.length >= 1) {
+      if (includeInsightsTrends) {
         const trendChartData: { date: string; value: number | null; recordedDate?: string; month?: string; partial?: boolean }[] = [];
         if (insightsTrendMode === "daily") {
           trendSorted.filter((r: any) => trendsVisibleDate(String(r.date))).forEach((r: any) => trendChartData.push({
@@ -4486,13 +4497,14 @@ export default function GA4Metrics() {
           }
         }
 
-        if (trendChartData.length > 0) {
           doc.setFontSize(7); doc.setFont("helvetica", "normal");
           const trendNoteLines = wrapPdfText(`Displayed history: ${trendsRange.startDate} to ${trendsRange.endDate}. Daily shows recorded values; missing dates are unavailable. 7d/30d require consecutive recorded days. Monthly comparisons require adjacent complete months.`, CW - 8);
-          sectionTitle("Trends", C.insights, trendNoteLines.length * 4.5 + 77);
-          checkPage(trendNoteLines.length * 4.5 + 77);
+          const trendChartAvailable = trendChartData.some(point => point.value !== null);
+          sectionTitle("Trends", C.insights, trendNoteLines.length * 4.5 + (trendChartAvailable ? 77 : 14));
+          checkPage(trendNoteLines.length * 4.5 + (trendChartAvailable ? 77 : 14));
           doc.setFontSize(7); doc.setFont("helvetica", "normal"); doc.setTextColor(...C.textSec);
           for (const line of trendNoteLines) { doc.text(line, MX + 4, y); y += 4.5; }
+        if (trendChartAvailable) {
           y += 3;
           checkPage(74);
           doc.setFillColor(...C.white); doc.setDrawColor(...C.cardBorder);
@@ -4526,7 +4538,7 @@ export default function GA4Metrics() {
             trendChartData.forEach((p, idx) => {
               if (p.value === null) return;
               const px = chartX + idx * (chartW / Math.max(trendChartData.length, 1)) + 2;
-              const barH = Math.max(1, (Number(p.value || 0) / yAxisMax) * chartH);
+              const barH = (Number(p.value) / yAxisMax) * chartH;
               doc.setFillColor(...(p.partial ? [147, 197, 253] : [59, 130, 246]) as [number, number, number]);
               doc.rect(px, chartY + chartH - barH, barW, barH, "F");
             });
@@ -4602,6 +4614,40 @@ export default function GA4Metrics() {
             }
           }
 
+        } else {
+          const windowDays = insightsTrendMode === "7d" ? 7 : insightsTrendMode === "30d" ? 30 : null;
+          const firstCompleteDate = windowDays ? trendSorted.find(row => buildGA4InsightsCalendarRollup(trendSorted, row.date, windowDays).complete)?.date : null;
+          const message = windowDays && !trendChartData.length
+            ? `Not enough data for a ${windowDays}-day chart in this month. Each point needs ${windowDays} consecutive days of data.${firstCompleteDate && firstCompleteDate > trendsRange.endDate ? ` The first complete ${windowDays}-day period ends on ${formatReportingDateLabel(firstCompleteDate)}.` : ""}`
+            : trendMetric === "users" ? "GA4 Users totals for the selected periods are unavailable." : "No recorded values are available for this chart in the selected period.";
+          for (const line of wrapPdfText(message, CW - 8)) { checkPage(5); doc.text(line, MX + 4, y); y += 4.5; }
+          y += 4;
+        }
+        if (insightsTrendMode === "7d" || insightsTrendMode === "30d") {
+          const days = insightsTrendMode === "7d" ? 7 : 30;
+          const current = days === 7 ? trendsRollups.last7 : trendsRollups.last30;
+          const prior = days === 7 ? trendsRollups.prior7 : trendsRollups.prior30;
+          if (!current.complete || !prior.complete || (trendMetric === "users" && (periodUsers(current) === null || periodUsers(prior) === null))) {
+            const notes = [`Cannot calculate the ${days}-day change.`, `Comparison end date: ${trendsRange.endDate}. Imported history starts: ${trendsImportStartDate}. Data cutoff: ${trendsDataThroughDate}.`];
+            const dates = new Set(trendSorted.map(row => String(row.date)));
+            for (const [label, window] of [["Selected", current], ["Previous", prior]] as const) {
+              const missing: string[][] = [];
+              for (let date = window.startDate || ""; date && date <= (window.endDate || ""); date = addGA4InsightsDateDays(date, 1) || "") {
+                if (dates.has(date)) continue;
+                const last = missing.at(-1);
+                if (last && addGA4InsightsDateDays(last[1], 1) === date) last[1] = date;
+                else missing.push([date, date]);
+              }
+              notes.push(`${label} ${days} days: ${window.startDate} to ${window.endDate}. ${missing.length ? `Missing dates in this app: ${missing.map(([start, end]) => start === end ? start : `${start} to ${end}`).join("; ")}.` : trendMetric === "users" && periodUsers(window) === null ? "The GA4 Users total for this exact period is unavailable." : "Complete daily data."}`);
+            }
+            if (prior.startDate && prior.startDate < trendsImportStartDate) notes.push(`Dates before ${trendsImportStartDate} fall outside this campaign's imported history.`);
+            notes.push("Both periods need complete data before a percentage change can be shown. Recorded zero days count as available data.");
+            doc.setFontSize(7); doc.setFont("helvetica", "normal"); doc.setTextColor(...C.textSec);
+            for (const note of notes) {
+              for (const line of wrapPdfText(note, CW - 8)) { checkPage(5); doc.text(line, MX + 4, y); y += 4.5; }
+              y += 2;
+            }
+          }
         }
       }
 

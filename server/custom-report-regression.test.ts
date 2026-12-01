@@ -748,7 +748,7 @@ describe("campaign Custom Report regression guard", () => {
       routes.indexOf('app.patch("/api/platforms/:platformType/reports/:reportId"'),
     );
 
-    expect(createRoute).toContain('if (String(platformType || "").trim().toLowerCase() === "campaign_deepdive")');
+    expect(createRoute).toContain('["campaign_deepdive", "google_analytics"].includes(String(platformType || "").trim().toLowerCase())');
     expect(createRoute).toContain('code: "REPORT_LIMIT_CHECK_UNAVAILABLE"');
     expect(createRoute).toContain('message: "Unable to verify report limits; report was not created"');
     expect(createRoute.indexOf('code: "REPORT_LIMIT_CHECK_UNAVAILABLE"'))

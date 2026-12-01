@@ -44,8 +44,9 @@ describe("Campaign DeepDive report concurrency guard", () => {
     for (const method of [createMethod, updateMethod]) {
       expect(method).toContain("db.transaction");
       expect(method).toContain("pg_advisory_xact_lock");
-      expect(method).toContain("campaign_deepdive_reports:");
-      expect(method).toContain('eq(linkedinReports.platformType, "campaign_deepdive")');
+      expect(method).toContain("${platformType}_reports:");
+      expect(method).toContain('platformType: "campaign_deepdive" | "google_analytics" = "campaign_deepdive"');
+      expect(method).toContain('eq(linkedinReports.platformType, platformType)');
       expect(method.indexOf("pg_advisory_xact_lock")).toBeLessThan(method.indexOf("resolveCampaignDeepDiveReportWriteLimit"));
     }
     expect(createMethod.indexOf("resolveCampaignDeepDiveReportWriteLimit"))

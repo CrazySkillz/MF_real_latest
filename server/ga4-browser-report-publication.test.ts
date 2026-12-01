@@ -20,7 +20,7 @@ if (start < 0 || end < start) throw new Error("Browser report preflight not foun
 const preflight = page.slice(start, end) + 'return "ready"; }; return downloadGA4Report;';
 function run(overrides: Record<string, any> = {}, configuration?: any, reportType = "custom", body = preflight) {
   const bindings: Record<string, any> = {
-    ga4ProvisionalNotice, ga4DailyResp: {},
+    ga4ProvisionalNotice, ga4DailyResp: {}, ga4Breakdown: {}, adComparisonNativeCampaignRevenueRows: [],
     requestReportSaveFile: async () => undefined,
     ga4PublicationDisplayPending: false, ga4PublicationDisplayFailed: false,
     ga4InsightsContextFetching: 0, reportInsightsBreakdownError: false,
@@ -210,6 +210,7 @@ describe("Browser Overview reports without a Spend source", () => {
       pipelineProxyConfigured: false, pipelineProxyLoading: false, pipelineProxyUnavailable: false, hasPipelineProxy: false,
       pipelineProxyData: { success: false, totalToDate: 0 },
       insightsTrendMode: "daily", trendsMonthlyRows: [], insightsDailyShowMore: false,
+      trendsImportStartDate: changes.trendsDailyRows?.[0]?.date || "2026-09-04",
       trendsRange: insightMath.getGA4InsightsTrendsRange(changes.trendsDailyRows?.[0]?.date || "2026-09-04", changes.trendsDataThroughDate || "2026-10-16", "", changes.insightsTrendMode || "daily"),
       trendsVisibleDate: (date: string) => { const range = insightMath.getGA4InsightsTrendsRange(changes.trendsDailyRows?.[0]?.date || "2026-09-04", changes.trendsDataThroughDate || "2026-10-16", "", changes.insightsTrendMode || "daily"); return date >= range.startDate && date <= range.endDate; },
       adComparisonNativeRevenue: Number((changes.adComparisonBreakdownAgg || []).reduce((sum: number, row: any) => sum + row.revenue, 0).toFixed(2)),

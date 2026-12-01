@@ -131,7 +131,7 @@ describe("GA4 Overview Landing Pages certification boundary", () => {
     expect(client).toContain("if (needsLandingPages && landingPagesUnavailable) unavailable.push(\"Landing Pages\")");
   });
 
-  it("keeps the API top-50 envelope and renders the same first 20 rows in both PDF builders", () => {
+  it("keeps the API top-50 envelope and exports every available row in both PDF builders", () => {
     const client = read("client/src/pages/ga4-metrics.tsx");
     const scheduled = read("server/ga4-scheduled-report-pdf.ts");
     const query = between(
@@ -142,8 +142,10 @@ describe("GA4 Overview Landing Pages certification boundary", () => {
     const browserPdf = between(client, "if (includeOverviewLandingPages)", "if (includeOverviewConversionEvents)");
     const scheduledPdf = between(scheduled, "if (includeLandingPages)", "if (includeConversionEvents)");
     expect(query).toContain("limit: '50'");
-    expect(browserPdf).toContain("ga4LandingPages.rows : []).slice(0, 20)");
-    expect(scheduledPdf).toContain("payload.landingPages?.rows || []).slice(0, 20)");
+    expect(browserPdf).toContain("ga4LandingPages.rows : []).map");
+    expect(scheduledPdf).toContain("payload.landingPages?.rows || []).map");
+    expect(browserPdf).not.toContain("slice(0, 20)");
+    expect(scheduledPdf).not.toContain("slice(0, 20)");
     expect(scheduled).toContain("getLandingPagesReport(campaignId, storage, overviewStartDate, propertyId, 50, campaignFilter, dailyEnd)");
   });
 

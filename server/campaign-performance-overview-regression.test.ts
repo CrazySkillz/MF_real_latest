@@ -387,7 +387,7 @@ describe("campaign Performance Summary consolidated view regression guard", () =
     expect(ga4Route).toContain("requestedEndDate > latestCompletedEndDate");
     expect(ga4Route).toContain("Exact-date simulated GA4 revenue is unavailable");
     expect(page).toContain("const revenueComparisonEndDate = resolveSpendComparisonEndDate");
-    expect(page).toContain("ga4-to-date?propertyId=${encodeURIComponent(performanceGA4PropertyId)}&insightsScope=1&readOnly=1&endDate=${encodeURIComponent(requestedRevenueComparisonEndDate)}");
+    expect(page).toContain("ga4-to-date?propertyId=${encodeURIComponent(performanceGA4PropertyId)}&insightsScope=1&readOnly=1&financialHistory=1&endDate=${encodeURIComponent(requestedRevenueComparisonEndDate)}");
     expect(page).toContain("revenue-to-date?platformContext=ga4&endDate=${encodeURIComponent(requestedRevenueComparisonEndDate)}");
     expect(page).toContain("revenue-sources?platformContext=ga4");
     expect(page).toContain('const recentMovementMetricOrder = ["Sessions", "Conversions", "Spend", "Total Revenue"]');

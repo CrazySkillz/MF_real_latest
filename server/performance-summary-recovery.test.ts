@@ -43,7 +43,7 @@ describe("Performance Summary saved financial read recovery", () => {
       : url.includes("/revenue-to-date?") ? response(imported("2026-11-30")) : response({ success: true, snapshot: snapshot("2026-11-30") }));
     await expect(options("historicalRevenueResponse", fetch).queryFn()).resolves.toEqual(fixture().prior);
     expect(fetch.mock.calls.map(([url]) => url)).toEqual([
-      "/api/campaigns/campaign/ga4-to-date?propertyId=123&insightsScope=1&readOnly=1&endDate=2026-11-30",
+      "/api/campaigns/campaign/ga4-to-date?propertyId=123&insightsScope=1&readOnly=1&financialHistory=1&endDate=2026-11-30",
       "/api/campaigns/campaign/revenue-to-date?platformContext=ga4&endDate=2026-11-30",
       "/api/campaigns/campaign/financial-daily-snapshot?throughDate=2026-11-30&verifyNativeScope=1",
     ]);

@@ -195,6 +195,7 @@ describe("Browser Overview reports without a Spend source", () => {
     await run({
       ...absentSpend, jsPDF: function () { return doc; }, loadMimoSaaSReportLogo: async () => null,
       campaign: { name: "Ptomo", currency: "EUR", reportingTimeZone: "Europe/Amsterdam" },
+      headerClientName: "Example Client", headerPropertyCampaigns: "sale, search", provenancePropertyId: "123", provenanceProperty: "GA4",
       ga4Metrics: { propertyId: "123" }, overviewSummaryTotals: { sessions: 2977, users: 2978, conversions: 262 },
       overviewSummaryEngagementRate: 0.724, financialRevenue: 65659.5, overviewFinancialRevenue: 65659.5,
       financialConversions: 262, overviewFinancialConversions: 262, financialROAS: 0,
@@ -478,15 +479,11 @@ describe("Browser Overview reports without a Spend source", () => {
     expect(pdf("Sessions")).toBe("2,977");
     expect(pdf.doc.output()).toContain(`(${conversions}) Tj`);
   });
-  it("prints the saved reporting window, separate successful times, schedule and provisional explanation", async () => {
-    const report = await render({});
-    expect(report.content).toContain("Data from Sep 4, 2026 through Oct 16, 2026 (Europe/Amsterdam)");
-    expect(report.content).toContain("Last successful update: Oct 17, 2026, 09:29 PM GMT+2");
-    expect(report.content).toContain("Last successful update: Oct 17, 2026, 09:30 PM GMT+2");
-    expect(report.content).toContain("08:00, 14:00, 20:00 (Europe/Amsterdam)");
-    expect(report.content).toContain("today's activity is excluded");
-    expect(report.content).toContain("Recent figures are provisional");
-    expect(report.content).toContain("Imported Revenue and Spend include eligible source history");
+  it("matches the website scope header and omits the removed Overview notes", async () => {
+    const report = await render({ ga4DailyResp: { reportingMode: "initial_import_to_latest_available_day" }, ga4RefreshStatusText: "Waiting for scheduled GA4 refresh" });
+    for (const value of ["Client: Example Client", "Campaign: Ptomo", "GA4 Property ID: 123", "Property Campaigns: sale, search", "Property imported dates: Sep 4, 2026 – Oct 16, 2026"]) expect(report.content).toContain(value);
+    for (const removed of ["Performance Overview", "Includes available data", "Users are distinct GA4 users", "GA4 metrics (Summary and tables)", "Financial GA4 inputs cover", "Scheduled refreshes", "Recent figures are provisional", "Waiting for scheduled GA4 refresh", "Last successful update:", "Generated:", "Filter:"]) expect(report.content).not.toContain(removed);
+    expect(report("Sessions")).toBe("2,977"); expect(report("Total Revenue")).toBe("EUR 65,659.50");
   });
   it.each(["GA4 update is overdue", "Last GA4 refresh failed", "GA4 refresh in progress"])("retains %s alongside saved values", async ga4RefreshStatusText => {
     const report = await render({ ga4RefreshStatusText, overviewVisibleDataUsingLastGoodData: true });
@@ -524,7 +521,7 @@ describe("Browser Overview reports without a Spend source", () => {
   });
   it("respects custom Summary selection without unrelated financial metadata or sections", async () => {
     const report = await render({}, "custom", customOverview("summary"));
-    expect(report.content).toContain("Data from Sep 4, 2026 through Oct 16, 2026");
+    expect(report.content).toContain("Property imported dates: Sep 4, 2026 – Oct 16, 2026");
     for (const excluded of ["09:30 PM", "Pipeline Proxy", "Landing Pages", "Conversion Events", "Campaign Breakdown"]) expect(report.content).not.toContain(excluded);
   });
   it("wraps the Campaign Breakdown explanation within the page and above its table", async () => {

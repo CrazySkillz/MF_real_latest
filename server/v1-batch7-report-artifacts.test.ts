@@ -189,8 +189,12 @@ describe("V1-086 real scheduled PDF text bounds", () => {
   it("keeps long campaign and adjacent table cells separate across page breaks", async () => {
     setFixture(rowsFor(30, date => row(date)), true);
     await render("retained-overview-layout", "custom", JSON.stringify({ sections: { overview: true }, subsections: { overview: { summary: true, landingPages: true, conversionEvents: true } } }));
-    const campaign = boxes.find(b => b.text.startsWith("Campaign:"))!;
-    expect(campaign.right).toBeLessThanOrEqual(103);
+    const labels = ["Client:", "Campaign:", "GA4 Property ID:", "Property Campaigns:", "Property imported dates:"];
+    const metadata = labels.map(label => boxes.find(b => b.text.startsWith(label))!);
+    expect(metadata.every(Boolean)).toBe(true);
+    expect(metadata.map(b => b.y)).toEqual(metadata.map(b => b.y).sort((a, b) => a - b));
+    const summary = boxes.find(b => b.text === "Summary")!;
+    for (const line of boxes.filter(b => b.page === 1 && b.x === 22 && b.y >= 45 && b.y < summary.y)) expect(line.right).toBeLessThanOrEqual(188);
     const detailRows = boxes.filter(b => b.text.startsWith("/international") || b.text.startsWith("conversion_event"));
     expect(detailRows.length).toBeGreaterThan(20);
     expect(new Set(boxes.map(b => b.page)).size).toBeGreaterThan(1);

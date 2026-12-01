@@ -1,5 +1,5 @@
 {
-  "expectedCommit": "d09f8de6729a710e7e7f4f4cb668499296912fb2",
+  "expectedCommit": "9963f180ed1eacd7e4a96cc797cd5870237c65cd",
   "files": [
     {
       "path": "client/src/components/AddRevenueWizardModal.tsx",
@@ -39,7 +39,7 @@
     {
       "path": "client/src/pages/financial-analysis.tsx",
       "before": "b04f5cade091cf52d5b9ef022feb528337f7677ede67779fb272afa8d283d3b9",
-      "after": "2a51cb39f3bc5b7c9680aa655f1b2d59b016f9ea5b8c0e537c599e6d44bcdf6a"
+      "after": "109ce8015e18eba04f4f9dab52033a926796d22bf3ae6d8bde1e4db874b7098b"
     },
     {
       "path": "client/src/pages/ga4-ad-comparison.tsx",
@@ -270,6 +270,11 @@
       "path": "client/src/lib/performance-financial-source-dates.ts",
       "before": "1021c8192ffd3d4a26a0382bc4147c1e5d20ad770df626b37cf3a6edb2553aec",
       "after": "53a936ace5d17696341ecc37d50ffd08f94b9dc5e71a5102d4b4123d2f2fe0f1"
+    },
+    {
+      "path": "client/src/lib/financial-executive-actions.ts",
+      "before": "3569a00e8389ae92b8e6dd88aa5e9ee983b64dafc0031e60605236b87552cd0a",
+      "after": "f6f0937921ebcf34a62685e173b5f0204b4d69b56cc1e259acc8f3a5146b2eb5"
     }
   ],
   "equivalentCommits": []

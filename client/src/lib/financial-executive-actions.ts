@@ -28,6 +28,59 @@ const parseFinancialPacingDateOrdinal = (value?: string | null): number | null =
     : null;
 };
 
+export function validateFinancialAnalysisResponse(data: any, campaign: {
+  id: string; currency?: string; reportingTimeZone?: string | null;
+}) {
+  const invalid = () => { throw new Error("Financial values could not be verified. Please retry."); };
+  const numeric = (value: unknown) => (typeof value === "number" || typeof value === "string" && /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value.trim()))
+    && Number.isFinite(Number(value));
+  const summary = data?.performanceSummary;
+  const window = summary?.currentValueWindow;
+  const cumulative = summary?.version === "performance_summary_aggregate_v3";
+  const validDate = (value: unknown) => typeof value === "string" && parseFinancialPacingDateOrdinal(value) !== null;
+  const currency = String(campaign.currency || "USD").trim().toUpperCase();
+  if (data?.success !== true || data.campaignId !== campaign.id || summary?.campaignId !== campaign.id
+    || !["performance_summary_aggregate_v2", "performance_summary_aggregate_v3"].includes(summary?.version)) invalid();
+  if (cumulative && (!["initial_import_to_latest_completed_day", "initial_import_to_latest_available_day"].includes(window?.mode)
+    || !validDate(window?.startDate) || !validDate(window?.endDate) || window.startDate > window.endDate
+    || window.dataThroughDate !== window.endDate || window.reportingTimeZone !== campaign.reportingTimeZone
+    || (window.nativeDataThroughDate != null && (!validDate(window.nativeDataThroughDate)
+      || window.nativeDataThroughDate < window.startDate || window.nativeDataThroughDate > window.endDate)))) invalid();
+  for (const key of ["spend", "revenue", "conversions", "roas", "roi", "cpa", "cpc", "cpm", "ctr", "cvr"]) {
+    const metric = summary.totals?.[key];
+    if (!metric || typeof metric.available !== "boolean" || !Array.isArray(metric.sources)
+      || !Array.isArray(metric.unavailableReasons)
+      || metric.sources.some((source: unknown) => typeof source !== "string" || !source.trim())
+      || metric.available && (!numeric(metric.value) || metric.sources.length === 0
+        || !["revenue", "roi", "roas"].includes(key) && Number(metric.value) < 0)) invalid();
+  }
+  if (!Array.isArray(summary.sources) || summary.sources.some((source: any) => !source
+    || typeof source.id !== "string" || !source.id.trim() || typeof source.connected !== "boolean" || !Array.isArray(source.includedMetrics)
+    || !source.metrics || source.includedMetrics.some((key: unknown) => typeof key !== "string" || !numeric(source.metrics[key])))) invalid();
+  // The existing v2 contract (mock/non-cumulative campaigns) has no cumulative source-date contract.
+  if (!cumulative) return data;
+  for (const kind of ["revenue", "spend"] as const) {
+    const inputs = data.financialInputs?.[kind];
+    if (!Array.isArray(inputs)) invalid();
+    const ids = new Set<string>();
+    for (const input of inputs) {
+      const native = kind === "revenue" && input?.id === "ga4_native_revenue";
+      if (!input || typeof input.id !== "string" || !input.id.trim() || ids.has(input.id)
+        || typeof input.label !== "string" || !numeric(input.value) || kind === "spend" && Number(input.value) < 0
+        || input.campaignId !== campaign.id || input.currency !== currency || input.currencyVerified !== true
+        || !validDate(input.startDate) || !validDate(input.endDate)
+        || input.scopeMode !== (native ? "campaign_to_date" : "source_to_date")
+        || input.startDate !== (native ? window.startDate : "1900-01-01")
+        || input.endDate !== (native ? window.nativeDataThroughDate || window.endDate : window.endDate)) invalid();
+      ids.add(input.id);
+    }
+    const metric = summary.totals[kind];
+    if (metric.available && (inputs.length === 0
+      || Math.abs(inputs.reduce((sum: number, input: any) => sum + Number(input.value), 0) - Number(metric.value)) >= 0.005)) invalid();
+  }
+  return data;
+}
+
 const getFinancialReportingDateOrdinal = (now: Date, reportingTimeZone?: string | null): number => {
   const buildOrdinal = (timeZone: string) => {
     const parts = new Intl.DateTimeFormat("en-US", {

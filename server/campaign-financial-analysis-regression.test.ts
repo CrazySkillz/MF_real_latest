@@ -11,6 +11,11 @@ describe("campaign Budget & Financial Analysis regression guard", () => {
     expect(page).not.toContain("ga4-metrics");
     expect(page).not.toContain("ga4Loading");
     expect(page).toContain("outcome-totals?dateRange=90days&persistedOnly=1");
+    expect(page).toContain("const dataLoading = !demoMode && outcomeTotalsLoading;");
+    expect(page).toContain("validateFinancialAnalysisResponse(data, campaign!)");
+    const visible = page.slice(page.indexOf('data-testid="executive-financial-analysis"'), page.indexOf("{/* Legacy tab renderer"));
+    expect(visible).toContain('{hasTargetDailySpend ? formatCurrency(targetDailySpend) : "Unavailable"}');
+    expect(page).toContain("const hasTargetDailySpend = hasCampaignBudget && hasCampaignDateRange;");
   });
 
   it("preserves signed revenue provenance while keeping negative and unavailable spend excluded", () => {
@@ -341,7 +346,7 @@ describe("campaign Budget & Financial Analysis regression guard", () => {
     expect(page).toContain('queryKey: ["/api/campaigns", campaignId]');
     expect(page).toContain("const financialComparisonDate = resolveFinancialComparisonDate(");
     expect(page).toContain("snapshotType=financial_daily&comparisonDate=${financialComparisonDate}");
-    expect(page).toContain("enabled: !!campaignId && !!financialComparisonDate && !demoMode");
+    expect(page).toContain("enabled: false, // Only used by the disabled legacy tab renderer.");
     expect(page).toContain("comparisonData?.comparisonDate === financialComparisonDate");
     expect(page).not.toContain("enabled: false, // Withhold comparisons until the protected exact-date snapshot path is certified.");
     expect(page).not.toContain("snapshots?date=");
@@ -499,7 +504,7 @@ describe("campaign Budget & Financial Analysis regression guard", () => {
     const overviewEnd = page.indexOf('<TabsContent value="roi-roas"', overviewStart);
     const overview = page.slice(overviewStart, overviewEnd);
 
-    expect(page).toContain("const dataLoading = !demoMode && (linkedInLoading || ciLoading || metaLoading || outcomeTotalsLoading);");
+    expect(page).toContain("const dataLoading = !demoMode && outcomeTotalsLoading;");
     expect(page).toContain('const overviewSpendMetric = getOverviewMetric("spend", totalSpend);');
     expect(page).toContain('const overviewRevenueMetric = getOverviewMetric("revenue", estimatedRevenue);');
     expect(page).toContain('const overviewConversionsMetric = getOverviewMetric("conversions", totalConversions);');

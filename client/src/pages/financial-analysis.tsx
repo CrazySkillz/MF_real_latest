@@ -13,13 +13,14 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Progress } from "@/components/ui/progress";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { apiRequest } from "@/lib/queryClient";
-import { buildFinancialAllocationAction, buildFinancialBudgetAction, resolveFinancialBudgetPeriodSpend, resolveFinancialPacingCalendar, resolveFinancialPaidMediaEfficiencyCompatibility } from "@/lib/financial-executive-actions";
+import { buildFinancialAllocationAction, buildFinancialBudgetAction, resolveFinancialBudgetPeriodSpend, resolveFinancialPacingCalendar, resolveFinancialPaidMediaEfficiencyCompatibility, validateFinancialAnalysisResponse } from "@/lib/financial-executive-actions";
 import { formatPct, formatRoasRatio } from "@shared/metric-math";
 
 interface Campaign {
   id: string;
   name: string;
   budget?: string;
+  currency?: string;
   status: string;
   pacingStartDate?: string | null;
   pacingEndDate?: string | null;
@@ -82,9 +83,17 @@ export default function FinancialAnalysis() {
   const [pacingInputError, setPacingInputError] = useState<string | null>(null);
   const [isEditingPacingInputs, setIsEditingPacingInputs] = useState(false);
 
-  const { data: campaign, isLoading: campaignLoading } = useQuery<Campaign>({
+  const { data: campaign, isLoading: campaignLoading, error: campaignError, refetch: refetchCampaign, isFetching: campaignFetching } = useQuery<Campaign>({
     queryKey: ["/api/campaigns", campaignId],
     enabled: !!campaignId,
+    queryFn: async () => {
+      const response = await apiRequest("GET", `/api/campaigns/${campaignId}`);
+      const data = await response.json();
+      if (!data || data.id !== campaignId || typeof data.name !== "string" || !data.name.trim()
+        || !/^[A-Z]{3}$/.test(data.currency) || typeof data.reportingTimeZone !== "string") throw new Error("Invalid campaign response");
+      new Intl.DateTimeFormat("en-US", { timeZone: data.reportingTimeZone });
+      return data;
+    },
     refetchInterval: FINANCIAL_ANALYSIS_REFRESH_MS,
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: true,
@@ -144,19 +153,19 @@ export default function FinancialAnalysis() {
   // Get LinkedIn metrics
   const { data: linkedInData, isLoading: linkedInLoading } = useQuery({
     queryKey: ["/api/linkedin/metrics", campaignId],
-    enabled: !!campaignId,
+    enabled: !!campaignId && demoMode,
   });
 
   // Get Custom Integration data
   const { data: customIntegrationData, isLoading: ciLoading } = useQuery({
     queryKey: ["/api/custom-integration", campaignId],
-    enabled: !!campaignId,
+    enabled: !!campaignId && demoMode,
   });
 
   // Get Google Sheets financial data
   const { data: sheetsData } = useQuery({
     queryKey: ["/api/campaigns", campaignId, "google-sheets-data"],
-    enabled: !!campaignId,
+    enabled: !!campaignId && demoMode,
     queryFn: async () => {
       const response = await fetch(`/api/campaigns/${campaignId}/google-sheets-data`);
       if (!response.ok) return null;
@@ -167,7 +176,7 @@ export default function FinancialAnalysis() {
   // Get Meta analytics data
   const { data: metaData, isLoading: metaLoading } = useQuery({
     queryKey: ["/api/meta", campaignId, "analytics"],
-    enabled: !!campaignId,
+    enabled: !!campaignId && demoMode,
     queryFn: async () => {
       const response = await fetch(`/api/meta/${campaignId}/analytics`);
       if (!response.ok) return null;
@@ -175,16 +184,16 @@ export default function FinancialAnalysis() {
     },
   });
 
-  const { data: outcomeTotals, isLoading: outcomeTotalsLoading, isError: outcomeTotalsError, isRefetchError: outcomeTotalsRefetchError } = useQuery<any>({
-    queryKey: [`/api/campaigns/${campaignId}/outcome-totals`, "90days", demoMode ? "demo" : "live", "persistedOnly"],
-    enabled: !!campaignId,
+  const { data: outcomeTotals, isLoading: outcomeTotalsLoading, isError: outcomeTotalsError, isRefetchError: outcomeTotalsRefetchError, refetch: refetchOutcomeTotals, isFetching: outcomeTotalsFetching } = useQuery<any>({
+    queryKey: [`/api/campaigns/${campaignId}/outcome-totals`, "90days", demoMode ? "demo" : "live", "persistedOnly", campaign?.currency, campaign?.reportingTimeZone],
+    enabled: !!campaignId && !!campaign,
     queryFn: async () => {
       const url = `/api/campaigns/${campaignId}/outcome-totals?dateRange=90days&persistedOnly=1${demoMode ? "&demo=1" : ""}`;
       const response = await fetch(url, { credentials: "include" });
       if (!response.ok) throw new Error("Failed to load aggregate financial totals");
-      return response.json();
+      const data = await response.json();
+      return demoMode ? data : validateFinancialAnalysisResponse(data, campaign!);
     },
-    placeholderData: (previousData: any) => previousData,
     refetchInterval: FINANCIAL_ANALYSIS_REFRESH_MS,
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: true,
@@ -196,7 +205,7 @@ export default function FinancialAnalysis() {
   const financialComparisonUrl = `/api/campaigns/${campaignId}/snapshots/comparison?type=${comparisonType}&snapshotType=financial_daily&comparisonDate=${financialComparisonDate}`;
   const { data: comparisonData } = useQuery<{ current: any | null; previous: any | null; comparisonDate?: string }>({
     queryKey: [financialComparisonUrl],
-    enabled: !!campaignId && !!financialComparisonDate && !demoMode,
+    enabled: false, // Only used by the disabled legacy tab renderer.
     placeholderData: (previousData: any) => previousData,
     refetchInterval: FINANCIAL_ANALYSIS_REFRESH_MS,
     refetchIntervalInBackground: false,
@@ -269,7 +278,8 @@ export default function FinancialAnalysis() {
           <Sidebar />
           <main className="flex-1 p-8">
             <div className="text-center py-12">
-              <h2 className="text-2xl font-bold text-foreground mb-4">Campaign not found</h2>
+              <h2 className="text-2xl font-bold text-foreground mb-4">{(campaignError as any)?.status === 404 ? "Campaign not found" : "Unable to load campaign"}</h2>
+              {(campaignError as any)?.status !== 404 && <Button className="mr-3" onClick={() => refetchCampaign()} disabled={campaignFetching}>Retry</Button>}
               <Link href="/campaigns">
                 <Button>
                   <ArrowLeft className="w-4 h-4 mr-2" />
@@ -284,7 +294,7 @@ export default function FinancialAnalysis() {
   }
 
   // Data loading state — prevent flash of stale/zero metrics on refresh
-  const dataLoading = !demoMode && (linkedInLoading || ciLoading || metaLoading || outcomeTotalsLoading);
+  const dataLoading = !demoMode && outcomeTotalsLoading;
   const performanceSummary = outcomeTotals?.performanceSummary;
   const currentValueWindow = performanceSummary?.currentValueWindow;
   const hasCampaignToDateWindow = performanceSummary?.version === "performance_summary_aggregate_v3"
@@ -302,7 +312,7 @@ export default function FinancialAnalysis() {
   const aggregateMetricValue = (metricName: string): number | null => {
     const value = aggregateMetric(metricName)?.value;
     const parsed = Number(value);
-    return Number.isFinite(parsed) ? parsed : null;
+    return (typeof value === "number" || typeof value === "string" && value.trim() !== "") && Number.isFinite(parsed) ? parsed : null;
   };
   const aggregateMetricSources = (metricName: string): string[] => {
     const sources = aggregateMetric(metricName)?.sources;
@@ -738,6 +748,7 @@ export default function FinancialAnalysis() {
   const dailyBurnRate = campaignElapsedDays > 0 ? budgetPeriodSpend / campaignElapsedDays : 0;
   const isOverBudget = hasCampaignBudget && budgetPeriodSpendMetric.available && overviewRemainingBudget < 0;
   const hasPacingInputs = hasCampaignBudget && budgetPeriodSpendMetric.available && hasCampaignDateRange && campaignElapsedDays > 0;
+  const hasTargetDailySpend = hasCampaignBudget && hasCampaignDateRange;
   const targetDailySpend = campaignTotalDays > 0 ? campaignBudget / campaignTotalDays : 0;
   const pacingPercentage = targetDailySpend > 0 ? (dailyBurnRate / targetDailySpend) * 100 : 100;
   const pacingStatus = !hasPacingInputs ? "unavailable" : pacingPercentage > 115 ? "ahead" : pacingPercentage < 85 ? "behind" : "on-track";
@@ -811,6 +822,8 @@ export default function FinancialAnalysis() {
             </div>
           ) : (
             <div className="space-y-8" data-testid="executive-financial-analysis">
+              {campaignError && <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">Showing last successful campaign details. The latest request failed. <Button variant="outline" size="sm" onClick={() => refetchCampaign()} disabled={campaignFetching}>Retry</Button></div>}
+              {outcomeTotalsError && !performanceSummary && <div role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">Unable to verify financial values. <Button variant="outline" size="sm" onClick={() => refetchOutcomeTotals()} disabled={outcomeTotalsFetching}>Retry</Button></div>}
               {!demoMode && outcomeTotalsRefetchError && performanceSummary && (
                 <div role="status" data-testid="financial-aggregate-stale-warning" className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-900/20 dark:text-amber-200">
                   <AlertTriangle className="h-4 w-4 shrink-0" />
@@ -965,12 +978,12 @@ export default function FinancialAnalysis() {
                               <div>
                                 <p className="text-sm font-medium">Target Daily Spend</p>
                                 <p className="text-xs text-muted-foreground">
-                                  {hasPacingInputs
+                                  {hasTargetDailySpend
                                     ? `Based on ${campaignTotalDays} total budget-period ${campaignTotalDays === 1 ? "day" : "days"}`
                                     : "Requires campaign budget and budget period dates"}
                                 </p>
                               </div>
-                              <p className="font-semibold">{hasPacingInputs ? formatCurrency(targetDailySpend) : "Unavailable"}</p>
+                              <p className="font-semibold">{hasTargetDailySpend ? formatCurrency(targetDailySpend) : "Unavailable"}</p>
                             </div>
                             <div className="flex items-start justify-between gap-4">
                               <div>

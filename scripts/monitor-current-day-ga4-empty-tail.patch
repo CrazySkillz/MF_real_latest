@@ -11552,3 +11552,41 @@ index 094616ae..d9556bb9 100644
        );
      }
      if (includeLandingPages) {
+
+diff --git a/client/src/pages/ga4-metrics.tsx b/client/src/pages/ga4-metrics.tsx
+index 419fdf50..9481bab6 100644
+--- a/client/src/pages/ga4-metrics.tsx
++++ b/client/src/pages/ga4-metrics.tsx
+@@ -7096,9 +7096,9 @@ export default function GA4Metrics() {
+                   <TabsTrigger value="overview">Overview</TabsTrigger>
+                   {ga4ConnectionUsable && (
+                     <>
++                  <TabsTrigger value="campaigns">Campaign Comparison</TabsTrigger>
+                   <TabsTrigger value="kpis">KPIs</TabsTrigger>
+                   <TabsTrigger value="benchmarks">Benchmarks</TabsTrigger>
+-                  <TabsTrigger value="campaigns">Campaign Comparison</TabsTrigger>
+                   <TabsTrigger value="insights">Insights</TabsTrigger>
+                   <TabsTrigger value="reports">Reports</TabsTrigger>
+                     </>
+@@ -7139,7 +7139,7 @@ export default function GA4Metrics() {
+                         <h3 className="text-base font-semibold text-foreground">Summary</h3>
+                         {ga4DailyRefreshStatus !== "pending" && <p className="text-sm text-muted-foreground/70" data-testid="ga4-refresh-status">{ga4RefreshStatusText}</p>}
+                       </div>
+-                      <div className="grid gap-4 md:grid-cols-3 lg:grid-cols-6">
++                      <div className="grid gap-4 md:grid-cols-3 xl:grid-cols-5">
+                         <Card>
+                           <CardContent className="p-5">
+                             <div className="flex items-center gap-1">
+@@ -7195,10 +7195,10 @@ export default function GA4Metrics() {
+                         <Card>
+                           <CardContent className="p-5">
+                             <div className="flex items-center gap-1">
+-                              <p className="text-sm font-medium text-muted-foreground/70">Engagement Rate</p>
++                              <p className="text-sm font-medium text-muted-foreground/70 whitespace-nowrap">Engagement Rate</p>
+                               <UITooltip>
+                                 <TooltipTrigger asChild>
+-                                  <button type="button" className="inline-flex" aria-label="About Engagement Rate"><AlertCircle className="w-3.5 h-3.5 text-muted-foreground/70" /></button>
++                                  <button type="button" className="inline-flex shrink-0" aria-label="About Engagement Rate"><AlertCircle className="w-3.5 h-3.5 text-muted-foreground/70" /></button>
+                                 </TooltipTrigger>
+                                 <TooltipContent className="max-w-xs bg-slate-900 text-white border-slate-700">Percentage of sessions GA4 classifies as engaged, across the imported campaigns and dates.</TooltipContent>
+                               </UITooltip>

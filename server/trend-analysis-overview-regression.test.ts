@@ -202,7 +202,7 @@ describe("Trend Analysis Overview regression guard", () => {
     expect(page).not.toContain('name="Revenue ($)"');
     expect(overviewModel).toContain("const current = usesCumulativeGA4Consumer ? authoritativeTrendCurrent : buildSummary(currentPeriod);");
     expect(overviewModel).toContain("const previous = usesCumulativeGA4Consumer ? authoritativeTrendPrevious : buildSummary(previousPeriod);");
-    expect(overviewModel).toContain("(!usesCumulativeGA4Consumer || Number(previousValue) > 0)");
+    expect(overviewModel).toContain("(!usesCumulativeGA4Consumer || Number(previousValue) >= 0)");
     expect(overviewModel).toContain('hasPrevious: Object.values(comparison).some((value) => typeof value === "number")');
     expect(overviewModel).toContain("currentPeriodDays: currentPeriod.length");
     expect(overviewModel).toContain("requestedPeriodDays: perfDays");
@@ -376,7 +376,8 @@ describe("Trend Analysis Overview regression guard", () => {
       .toEqual({ value: "+0.15 percentage points", context: "vs Jul 23, 2026" });
     expect(formatTrendComparison({ current: 68.3854606932, previous: 68.3602771363, comparisonDate: "2026-07-23", kind: "rate" }))
       .toEqual({ value: "+0.03 percentage points", context: "vs Jul 23, 2026" });
-    expect(formatTrendComparison({ current: 10, previous: 0, comparisonDate: "2026-07-23", kind: "count" })).toBeNull();
+    expect(formatTrendComparison({ current: 10, previous: 0, comparisonDate: "2026-07-23", kind: "count" }))
+      .toEqual({ value: "+10", context: "vs Jul 23, 2026" });
 
     const page = readFileSync(join(process.cwd(), "client", "src", "pages", "trend-analysis.tsx"), "utf-8");
     expect(page).toContain("formatExactTrendCount(authoritativeHeadlineCurrent.sessions)");
@@ -388,7 +389,8 @@ describe("Trend Analysis Overview regression guard", () => {
     expect(page).toContain("card.value !== null || (usesCumulativeGA4Consumer && schedulerFinancialCardLabels.has(card.label))");
     expect(page).toContain('schedulerFinancialUnavailable ? "Unavailable" : card.value');
     expect(page).toContain("formatRoasRatio(authoritativeHeadlineCurrent.roas)");
-    expect(page).toContain("Waiting for daily scheduler");
+    expect(page).not.toContain("Waiting for daily scheduler");
+    expect(page).toContain("Verified financial inputs are unavailable");
     expect(page).toContain("const cumulativeComparison = usesCumulativeGA4Consumer && comparisonKey && trendComparisonDate");
     expect(page).toContain('<div className={`flex items-center ${comparisonColorClass}`}>');
     expect(page).toContain("{cumulativeComparison.value}");
@@ -413,7 +415,7 @@ describe("Trend Analysis Overview regression guard", () => {
     expect(page).not.toContain("Financial KPIs are campaign-to-date");
     expect(page).not.toContain("current campaign-to-date financial KPIs remain visible");
     expect(page).not.toContain("Traffic cards are cumulative from the initial import");
-    expect(page).toContain("const authoritativeTrendPrevious = exactTrafficComparison || compatibleHistoricalFinancialDaily ? {");
+    expect(page).toContain("const authoritativeTrendPrevious = exactTrafficComparison || compatibleHistoricalFinancialDaily || savedNativeRevenue !== null ? {");
     expect(page).toContain("users: exactTrafficComparison?.previous.users ?? null");
   });
 

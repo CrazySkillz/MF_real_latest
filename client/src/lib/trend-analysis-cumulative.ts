@@ -3,6 +3,52 @@ const ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const hasNonNegativeMetric = (value: any) => value !== null && typeof value !== "undefined" && value !== ""
   && Number.isFinite(Number(value)) && Number(value) >= 0;
 
+export const isValidTrendDate = (value: unknown): value is string => {
+  if (typeof value !== "string" || !ISO_DATE_PATTERN.test(value)) return false;
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+};
+
+export const validateTrendAggregateResponse = (data: any, campaignId: string, dateRange: string) => {
+  const aggregate = data?.trendAnalysis;
+  if (data?.success !== true || aggregate?.campaignId !== campaignId || aggregate?.dateRange !== dateRange
+    || aggregate?.version !== "trend_analysis_aggregate_v1" || !isValidTrendDate(aggregate.startDate)
+    || !isValidTrendDate(aggregate.endDate) || aggregate.startDate > aggregate.endDate
+    || !Array.isArray(aggregate.dailyTotals) || !Array.isArray(aggregate.sources)
+    || aggregate.sources.some((source: any) => !source || typeof source.id !== "string" || !Array.isArray(source.includedMetrics))
+    || aggregate.dailyTotals.some((row: any) => !isValidTrendDate(row?.date) || !row.metrics || typeof row.metrics !== "object" || Array.isArray(row.metrics)
+      || row.date < aggregate.startDate || row.date > aggregate.endDate
+      || Object.values(row.metrics).some(value => value != null && (typeof value !== "number" || !Number.isFinite(value))))
+    || new Set(aggregate.dailyTotals.map((row: any) => row.date)).size !== aggregate.dailyTotals.length) {
+    throw new Error("Trend history could not be verified. Please retry.");
+  }
+  return data;
+};
+
+export const resolveSavedTrendNativeRevenue = (response: any, args: {
+  campaignId: string; propertyId: string; comparisonDate: string; currency: string; outcomeTotals: any;
+}): number | null => {
+  const { campaignId, propertyId, comparisonDate, currency, outcomeTotals } = args;
+  const summary = outcomeTotals?.performanceSummary, window = summary?.currentValueWindow;
+  const inputs = outcomeTotals?.financialInputs?.revenue;
+  const native = Array.isArray(inputs) && inputs.length === 1 ? inputs[0] : null;
+  const mainSources = summary?.sources?.filter((source: any) => source?.connected === true && source.category !== "financial");
+  if (summary?.campaignId !== campaignId || mainSources?.length !== 1 || mainSources[0]?.id !== "ga4"
+    || native?.id !== "ga4_native_revenue" || native.campaignId !== campaignId || native.currency !== currency
+    || native.currencyVerified !== true || native.scopeMode !== "campaign_to_date"
+    || native.startDate !== window?.startDate || native.endDate !== window?.dataThroughDate
+    || summary?.totals?.revenue?.available !== true
+    || response?.success !== true || response.validationReadOnly !== true || response.propertyId !== propertyId
+    || response.currencyCode !== currency || response.revenueMetric !== "totalRevenue"
+    || !isValidTrendDate(comparisonDate) || response.endDate !== comparisonDate
+    || response.startDate !== native.startDate || comparisonDate < native.startDate || comparisonDate >= native.endDate
+    || response.historyBasis?.endDate !== native.endDate
+    || [native.value, response.totals?.revenue, response.historyBasis?.revenue].some(value => typeof value !== "number" || !Number.isFinite(value))
+    || Math.abs(response.historyBasis.revenue - native.value) >= 0.005
+    || Math.abs(Number(summary.totals.revenue.value) - native.value) >= 0.005) return null;
+  return response.totals.revenue;
+};
+
 export type TrendConsumerMode = "pending" | "unavailable" | "cumulative_ga4" | "aggregate";
 
 export type TrendAnomaly = {
@@ -80,11 +126,12 @@ export const formatTrendComparison = (args: {
   current: number;
   previous: number;
   comparisonDate: string;
-  kind: "count" | "rate";
+  kind: "count" | "rate" | "currency" | "ratio";
+  currency?: string;
 }) => {
   const { current, previous, comparisonDate, kind } = args;
-  if (!ISO_DATE_PATTERN.test(comparisonDate) || !Number.isFinite(current)
-    || !Number.isFinite(previous) || previous <= 0) return null;
+  if (!isValidTrendDate(comparisonDate) || !Number.isFinite(current)
+    || !Number.isFinite(previous) || previous < 0) return null;
   const dateLabel = new Intl.DateTimeFormat("en-US", {
     month: "short",
     day: "numeric",
@@ -95,16 +142,20 @@ export const formatTrendComparison = (args: {
   const sign = delta > 0 ? "+" : "";
   const context = `vs ${dateLabel}`;
   if (kind === "rate") return { value: `${sign}${delta.toFixed(2)} percentage points`, context };
+  const deltaLabel = kind === "currency"
+    ? new Intl.NumberFormat("en-US", { style: "currency", currency: args.currency || "USD" }).format(delta)
+    : kind === "ratio" ? `${delta.toFixed(2)}x` : formatExactTrendCount(delta);
+  if (previous === 0) return { value: `${sign}${deltaLabel}`, context };
   const change = ((current - previous) / previous) * 100;
   return {
-    value: `${sign}${formatExactTrendCount(delta)} (${change >= 0 ? "+" : ""}${change.toFixed(1)}%)`,
+    value: `${sign}${deltaLabel} (${change >= 0 ? "+" : ""}${change.toFixed(1)}%)`,
     context,
   };
 };
 
 export const filterTrendRowsToCalendarWindow = (rows: any[], dataThroughDate: string, days: number, minimumDate = "") => {
-  if (!ISO_DATE_PATTERN.test(dataThroughDate) || !Number.isInteger(days) || days < 1
-    || (minimumDate && !ISO_DATE_PATTERN.test(minimumDate))) return [];
+  if (!isValidTrendDate(dataThroughDate) || !Number.isInteger(days) || days < 1
+    || (minimumDate && !isValidTrendDate(minimumDate))) return [];
   const start = new Date(`${dataThroughDate}T00:00:00.000Z`);
   start.setUTCDate(start.getUTCDate() - (days - 1));
   const requestedStartDate = start.toISOString().slice(0, 10);
@@ -112,13 +163,13 @@ export const filterTrendRowsToCalendarWindow = (rows: any[], dataThroughDate: st
   const startDate = requestedStartDate;
   return (Array.isArray(rows) ? rows : []).filter((row) => {
     const date = String(row?.date || "").slice(0, 10);
-    return ISO_DATE_PATTERN.test(date) && date >= startDate && date <= dataThroughDate;
+    return isValidTrendDate(date) && date >= startDate && date <= dataThroughDate;
   });
 };
 
 export const expandTrendRowsToCalendarWindow = (rows: any[], dataThroughDate: string, days: number, minimumDate = "") => {
-  if (!ISO_DATE_PATTERN.test(dataThroughDate) || !Number.isInteger(days) || days < 1
-    || (minimumDate && !ISO_DATE_PATTERN.test(minimumDate))) return [];
+  if (!isValidTrendDate(dataThroughDate) || !Number.isInteger(days) || days < 1
+    || (minimumDate && !isValidTrendDate(minimumDate))) return [];
   const filteredRows = filterTrendRowsToCalendarWindow(rows, dataThroughDate, days, minimumDate);
   const end = new Date(`${dataThroughDate}T00:00:00.000Z`);
   const start = new Date(end);

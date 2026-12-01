@@ -11213,3 +11213,160 @@ index c3972963..b14f7c85 100644
        !ga4ToDateResp &&
        (ga4ToDateLoading || (!ga4Metrics && (ga4Loading || breakdownLoading))));
    const ga4SummaryTotalsInitializing =
+
+diff --git a/client/src/pages/ga4-metrics.tsx b/client/src/pages/ga4-metrics.tsx
+index b14f7c85..fe1b4698 100644
+--- a/client/src/pages/ga4-metrics.tsx
++++ b/client/src/pages/ga4-metrics.tsx
+@@ -3919,6 +3919,20 @@ export default function GA4Metrics() {
+ 
+     // Metadata in a light card
+     y = 38;
++    if (sections.overview) {
++      doc.setFontSize(9); doc.setTextColor(...C.text);
++      const metadata = [
++        `Client: ${headerClientName}`,
++        `Campaign: ${String((campaign as any)?.name || "—")}`,
++        `GA4 Property ID: ${provenancePropertyId || provenanceProperty}`,
++        `Property Campaigns: ${headerPropertyCampaigns}`,
++        `Property imported dates: ${overviewGA4ReportingStartDate && overviewGA4ReportingDate ? `${formatReportingDateLabel(overviewGA4ReportingStartDate)} – ${formatReportingDateLabel(overviewGA4ReportingDate)}` : "Not available yet"}`,
++      ].map(line => wrapPdfText(line, CW - 12));
++      const height = metadata.reduce((sum, lines) => sum + lines.length * 5 + 2, 0) + 10;
++      doc.setFillColor(...C.cardBg); doc.roundedRect(MX, y, CW, height, 3, 3, "F");
++      for (const lines of metadata) { doc.text(lines, MX + 6, y + 7, { lineHeightFactor: 1.57 }); y += lines.length * 5 + 2; }
++      y += 18;
++    } else {
+     doc.setFillColor(...C.cardBg);
+     doc.roundedRect(MX, y, CW, 22, 3, 3, "F");
+     doc.setFontSize(8);
+@@ -3930,9 +3944,10 @@ export default function GA4Metrics() {
+     if (ga4m?.propertyId) doc.text(`Property: ${String(ga4m?.displayName || ga4m?.propertyName || "")} (${ga4m.propertyId})`, metaCol1X, y + 15);
+     if ((campaign as any)?.ga4CampaignFilter) doc.text(`Filter: ${String((campaign as any).ga4CampaignFilter)}`, metaCol2X, y + 15);
+     y += 30;
++    }
+ 
+     const provisionalNotice = ga4ProvisionalNotice(ga4DailyResp?.reportingMode);
+-    if (provisionalNotice) {
++    if (provisionalNotice && !sections.overview) {
+       const lines = doc.splitTextToSize(provisionalNotice, CW);
+       doc.text(lines, MX, y);
+       y += lines.length * 4 + 5;
+@@ -3943,7 +3958,6 @@ export default function GA4Metrics() {
+ 
+     // ========== OVERVIEW ==========
+     if (sections.overview) {
+-      sectionTitle("Performance Overview", C.overview, 24);
+       const overviewSubsections = customSubsections.overview || {};
+       const includeOverviewSummary = reportType !== "custom" || overviewSubsections.summary !== false;
+       const includeOverviewRevenue = reportType !== "custom" || overviewSubsections.revenue !== false;
+@@ -3953,15 +3967,7 @@ export default function GA4Metrics() {
+       const includeOverviewLandingPages = reportType !== "custom" || overviewSubsections.landingPages !== false;
+       const includeOverviewConversionEvents = reportType !== "custom" || overviewSubsections.conversionEvents !== false;
+       const reportingNotes = [
+-        "Users are distinct GA4 users for the displayed dates and scope. Campaign, event and landing-page rows can overlap and must not be added together.",
+-        `GA4 metrics (Summary and tables): ${overviewGA4ReportingDate ? `${overviewGA4ReportingStartDate ? `Data from ${formatReportingDateLabel(overviewGA4ReportingStartDate)} through` : "Data through"} ${formatReportingDateLabel(overviewGA4ReportingDate)} (${overviewGA4ReportingTimeZone})` : "Reporting date unavailable"}. Last successful update: ${overviewGA4UpdatedAt}.`,
+-        ...(includeOverviewRevenue || includeOverviewSpend || includeOverviewPerformance ? [
+-          `Revenue, Spend, ROAS, ROI and CPA: ${overviewFinancialReportingDate ? `Data through ${formatReportingDateLabel(overviewFinancialReportingDate)} (${overviewFinancialReportingTimeZone})` : "Reporting date unavailable"}. Last successful update: ${overviewFinancialUpdatedAt}. Applies to available figures.`,
+-          ...(overviewFinancialReportingDate && overviewFinancialWindow?.startDate ? [`Financial GA4 inputs cover ${formatReportingDateLabel(overviewFinancialWindow.startDate)} through ${formatReportingDateLabel(overviewFinancialWindow.nativeDataThroughDate || overviewFinancialReportingDate)}. Imported Revenue and Spend include eligible source history saved through ${formatReportingDateLabel(overviewFinancialReportingDate)}, which may start earlier.`] : []),
+-        ] : []),
+-        `Scheduled refreshes: ${overviewRefreshSchedule}. ${ga4ProvisionalNotice(ga4DailyResp?.reportingMode) || "Each refresh checks data through the previous day; today's activity is excluded."}`,
+-        "Recent figures are provisional: GA4 processing can take 24-48 hours, sometimes longer. Conversion attribution can change for up to 12 days after the event. Later refreshes can revise earlier figures and ratios that use GA4 data.",
+-        ga4RefreshStatusText,
++        ...(["GA4 refresh in progress", "Last GA4 refresh failed", "GA4 update is overdue"].includes(ga4RefreshStatusText) ? [ga4RefreshStatusText] : []),
+         ...(overviewVisibleDataUsingLastGoodData ? ["Some Overview data could not refresh. Last successful values remain visible where available; unavailable values are marked."] : []),
+       ];
+       doc.setFontSize(7); doc.setFont("helvetica", "normal");
+@@ -7131,7 +7137,7 @@ export default function GA4Metrics() {
+                     <div>
+                       <div className="mb-3">
+                         <h3 className="text-base font-semibold text-foreground">Summary</h3>
+-                        <p className="text-sm text-muted-foreground/70" data-testid="ga4-refresh-status">{ga4RefreshStatusText}</p>
++                        {ga4DailyRefreshStatus !== "pending" && <p className="text-sm text-muted-foreground/70" data-testid="ga4-refresh-status">{ga4RefreshStatusText}</p>}
+                       </div>
+                       <div className="grid gap-4 md:grid-cols-3 lg:grid-cols-6">
+                         <Card>
+
+diff --git a/server/ga4-scheduled-report-pdf.ts b/server/ga4-scheduled-report-pdf.ts
+index 00800c31..094616ae 100644
+--- a/server/ga4-scheduled-report-pdf.ts
++++ b/server/ga4-scheduled-report-pdf.ts
+@@ -1258,6 +1258,9 @@ export async function buildGA4ScheduledPdfAttachment(_args: {
+   const sections = reportType === "custom"
+     ? cfg.sections
+     : { overview: reportType === "overview", kpis: reportType === "kpis", benchmarks: reportType === "benchmarks", ads: reportType === "ads", insights: reportType === "insights" };
++  const reportClient = sections.overview && payload.campaign.ownerId && payload.campaign.clientId
++    ? (await storage.getClients(payload.campaign.ownerId)).find(client => client.id === payload.campaign.clientId && client.ownerId === payload.campaign.ownerId)
++    : undefined;
+   const selectedCustomKpiIds = reportType === "custom" ? new Set(cfg.selectedKpiIds || []) : null;
+   const selectedCustomBenchmarkIds = reportType === "custom" ? new Set(cfg.selectedBenchmarkIds || []) : null;
+   const PW = 210, MX = 16, CW = PW - MX * 2;
+@@ -1455,6 +1458,21 @@ export async function buildGA4ScheduledPdfAttachment(_args: {
+   const propertyIdLabel = String(payload.connection?.propertyId || "").replace(/^properties\//, "");
+   const propertyNameLabel = String(payload.connection?.displayName || payload.connection?.propertyName || "");
+   const campaignFilterLabel = String((payload.campaign as any)?.ga4CampaignFilter || "").trim();
++  if (sections.overview) {
++    const filter = parseGA4CampaignFilter(payload.campaign.ga4CampaignFilter);
++    doc.setFontSize(9); doc.setTextColor(...COLORS.text);
++    const metadata = [
++      `Client: ${reportClient?.name || "—"}`,
++      `Campaign: ${String(campaignName || payload.campaign.name || "—")}`,
++      `GA4 Property ID: ${propertyIdLabel || "Unavailable"}`,
++      `Property Campaigns: ${(Array.isArray(filter) ? filter : filter ? [filter] : []).join(", ") || "All campaigns"}`,
++      `Property imported dates: ${formatReportingDateLabel(payload.reportCumulativeWindow.startDate)} – ${formatReportingDateLabel(payload.nativeEndDate)}`,
++    ].map(line => doc.splitTextToSize(line, CW - 12) as string[]);
++    const height = metadata.reduce((sum, lines) => sum + lines.length * 5 + 2, 0) + 10;
++    doc.setFillColor(...COLORS.cardBg); doc.roundedRect(MX, y, CW, height, 3, 3, "F");
++    for (const lines of metadata) { doc.text(lines, MX + 6, y + 7, { lineHeightFactor: 1.57 }); y += lines.length * 5 + 2; }
++    y += 18;
++  } else {
+   const metadata = [
+     [`Campaign: ${String(campaignName || (payload.campaign as any)?.name || "—")}`, `Generated: ${new Date().toLocaleDateString()} ${new Date().toLocaleTimeString()}`],
+     [standaloneAdComparison ? `Property: ${propertyNameLabel}${propertyIdLabel ? ` (${propertyIdLabel})` : ""}` : `Property: ${String(payload.connection?.displayName || payload.connection?.propertyName || payload.connection?.propertyId || "")}`,
+@@ -1468,9 +1486,10 @@ export async function buildGA4ScheduledPdfAttachment(_args: {
+     y += metadataHeights[idx];
+   });
+   y += 14;
++  }
+ 
+   const provisionalNotice = ga4ProvisionalNotice(payload.reportingMode);
+-  if (provisionalNotice) {
++  if (provisionalNotice && !sections.overview) {
+     const lines = doc.splitTextToSize(provisionalNotice, CW);
+     doc.text(lines, MX, y);
+     y += lines.length * 4 + 5;
+@@ -1490,9 +1509,8 @@ export async function buildGA4ScheduledPdfAttachment(_args: {
+     const includeCampaignBreakdown = reportType !== "custom" || s.campaignBreakdown === true;
+     const includeLandingPages = reportType !== "custom" || s.landingPages === true;
+     const includeConversionEvents = reportType !== "custom" || s.conversionEvents === true;
+-    sectionTitle("Performance Overview", COLORS.overview, 24);
+     if (includeSummary) {
+-      subheading("Summary");
++      subheading("Summary", 28);
+       metricCards([
+         ["Sessions", formatNumber(payload.breakdownTotals.sessions)],
+         ["Users", formatNumber(payload.breakdownTotals.users)],
+@@ -1503,7 +1521,7 @@ export async function buildGA4ScheduledPdfAttachment(_args: {
+     }
+     if (includeRevenue || includeSpend || includePerformance) subheading("Revenue & Financial", 10);
+     if (includeRevenue) {
+-      subheading("Revenue");
++      subheading("Revenue", 28);
+       const revenueCards: [string, string][] = [
+         ["Total Revenue", formatMoney(payload.financialRevenue)],
+       ];
+@@ -1520,13 +1538,13 @@ export async function buildGA4ScheduledPdfAttachment(_args: {
+       );
+     }
+     if (includeSpend) {
+-      subheading("Spend");
++      subheading("Spend", 28);
+       metricCards([
+         ["Total Spend", payload.financialSpendAvailable ? formatMoney(payload.financialSpend) : "Unavailable"],
+       ], 1);
+     }
+     if (includePerformance) {
+-      subheading("Performance");
++      subheading("Performance", 28);
+       metricCards([
+         ["Profit", payload.financialSpendAvailable ? formatMoney(payload.financialRevenue - payload.financialSpend) : "Unavailable"],
+         ["ROAS", payload.financialSpend > 0 ? `${Number(payload.financialROAS || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: false })}x` : "—"],

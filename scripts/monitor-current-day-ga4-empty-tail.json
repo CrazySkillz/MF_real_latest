@@ -1,5 +1,5 @@
 {
-  "expectedCommit": "6dfaf6dfcd2bb3ce639bd4b142b5be53270d78cb",
+  "expectedCommit": "3cfa71af29b0b9fa72f0426b4fbcb25550fc6814",
   "files": [
     {
       "path": "client/src/components/AddRevenueWizardModal.tsx",

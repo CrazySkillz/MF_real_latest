@@ -11918,3 +11918,21 @@ index c9280c54..41127d20 100644
        res.json({ success: true, snapshot });
      } catch (error) {
        console.error("Financial daily snapshot fetch error:", error);
+
+diff --git a/client/src/pages/campaign-performance.tsx b/client/src/pages/campaign-performance.tsx
+index 04062631..c1d2acc1 100644
+--- a/client/src/pages/campaign-performance.tsx
++++ b/client/src/pages/campaign-performance.tsx
+@@ -1731,12 +1731,6 @@ export default function CampaignPerformanceSummary() {
+                       </div>
+                     </div>
+                     <div className="flex flex-wrap items-center gap-3">
+-                      <Link href={`/campaigns/${campaign.id}/trend-analysis`}>
+-                        <Button variant="outline" size="sm">
+-                          <TrendingUp className="w-4 h-4 mr-2" />
+-                          View Trend Analysis
+-                        </Button>
+-                      </Link>
+                       <Select value={selectedTimeRange} disabled={recentMovementSelectionPending} onValueChange={(value: '24h' | '7d' | '30d') => setSelectedTimeRange(value)}>
+                       <SelectTrigger className="w-[320px]">
+                         <SelectValue />

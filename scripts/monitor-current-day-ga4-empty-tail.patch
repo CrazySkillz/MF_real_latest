@@ -11618,3 +11618,17 @@ index 9481bab6..f0bf7fb7 100644
                    <TabsTrigger value="overview">Overview</TabsTrigger>
                    {ga4ConnectionUsable && (
                      <>
+
+diff --git a/client/src/pages/ga4-metrics.tsx b/client/src/pages/ga4-metrics.tsx
+index f0bf7fb7..57281109 100644
+--- a/client/src/pages/ga4-metrics.tsx
++++ b/client/src/pages/ga4-metrics.tsx
+@@ -7092,7 +7092,7 @@ export default function GA4Metrics() {
+             <>
+               {/* Charts and Detailed Analytics */}
+               <Tabs value={ga4ConnectionUsable ? activeTab : "overview"} onValueChange={handleActiveTabChange} className="space-y-6">
+-                <TabsList className={ga4ConnectionUsable ? "grid h-auto w-full grid-cols-2 items-stretch gap-2 md:grid-cols-3 lg:grid-cols-6 [&>button]:min-w-0 [&>button]:whitespace-normal" : "grid w-full grid-cols-1"}>
++                <TabsList className={ga4ConnectionUsable ? "flex h-auto w-full justify-start gap-2 overflow-x-auto [&>button]:flex-1 [&>button]:min-w-max [&>button]:whitespace-nowrap" : "grid w-full grid-cols-1"}>
+                   <TabsTrigger value="overview">Overview</TabsTrigger>
+                   {ga4ConnectionUsable && (
+                     <>

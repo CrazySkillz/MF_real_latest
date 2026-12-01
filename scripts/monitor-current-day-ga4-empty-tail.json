@@ -1,5 +1,5 @@
 {
-  "expectedCommit": "590bb6713928bc589162d923c8e3ff06e127a3fb",
+  "expectedCommit": "c583f62a8244c1ec24cc5b5b5b97c4bb7191353b",
   "files": [
     {
       "path": "client/src/components/AddRevenueWizardModal.tsx",
@@ -24,7 +24,7 @@
     {
       "path": "client/src/pages/campaign-performance.tsx",
       "before": "f620db9a84a73f8cf6f2405db1b1842f386b880312118c1eaf1d34fb79ca038e",
-      "after": "781f6ac74b53b8dbc114840f54b77a33027ffb8dabd97e6da189179c4195a6f1"
+      "after": "465d07bf830c662b229bab3a9cb3545c7d8c89e5a66b4acb7bcdaf5e7d9cbafd"
     },
     {
       "path": "client/src/pages/campaigns.tsx",
@@ -104,7 +104,7 @@
     {
       "path": "server/routes-oauth.ts",
       "before": "0e143baad7f24581a5fd9e6136f683bf558aae37a5dd0d6d6ef047ed6d6c520e",
-      "after": "6f071511a444d9dcc6c63564e1347ac4900d6274f140d01bb6e42b7986043955"
+      "after": "599e73fa1a3dcdafe30b629024ad3553281d1c9bfa9ca5887a5c279c086a227e"
     },
     {
       "path": "server/scheduler.ts",
@@ -249,7 +249,7 @@
     {
       "path": "server/storage.ts",
       "before": "37c95feaec64ffe933cad258c82b84e137646152f64a36ef3267cd5e45e3a4f1",
-      "after": "0a0c0a41bc7f2f961a6fb4d5a478ae87fc68f71629af8b63ce955064996c9db6"
+      "after": "84312b7a6bbdfee12b3cb9a2f85aba9cf56d7d71a83ea4e4d3eddd134152d2d8"
     },
     {
       "path": "server/utils/shopify-provider.ts",
@@ -269,7 +269,7 @@
     {
       "path": "client/src/lib/performance-financial-source-dates.ts",
       "before": "1021c8192ffd3d4a26a0382bc4147c1e5d20ad770df626b37cf3a6edb2553aec",
-      "after": "4f94b2f881fd2d0fc258f9b8adc8699e512886404b49c59cd9e44fa6af1119d7"
+      "after": "53a936ace5d17696341ecc37d50ffd08f94b9dc5e71a5102d4b4123d2f2fe0f1"
     }
   ],
   "equivalentCommits": []

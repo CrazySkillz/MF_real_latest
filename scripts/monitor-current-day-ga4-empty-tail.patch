@@ -12010,3 +12010,124 @@ index c1d2acc1..9e7392be 100644
        return Number.isSafeInteger(current) && Number.isSafeInteger(previous) && previous >= 0
          ? { current, previous, baselineDate } : null;
      }
+
+diff --git a/client/src/pages/campaign-performance.tsx b/client/src/pages/campaign-performance.tsx
+index 9e7392be..654212dc 100644
+--- a/client/src/pages/campaign-performance.tsx
++++ b/client/src/pages/campaign-performance.tsx
+@@ -264,7 +264,7 @@ export default function CampaignPerformanceSummary() {
+     placeholderData: keepPreviousData,
+     queryFn: async () => {
+       const [nativeResponse, importedResponse] = await Promise.all([
+-        fetch(`/api/campaigns/${campaignId}/ga4-to-date?propertyId=${encodeURIComponent(performanceGA4PropertyId)}&insightsScope=1&readOnly=1&endDate=${encodeURIComponent(requestedRevenueComparisonEndDate)}`),
++        fetch(`/api/campaigns/${campaignId}/ga4-to-date?propertyId=${encodeURIComponent(performanceGA4PropertyId)}&insightsScope=1&readOnly=1&financialHistory=1&endDate=${encodeURIComponent(requestedRevenueComparisonEndDate)}`),
+         fetch(`/api/campaigns/${campaignId}/revenue-to-date?platformContext=ga4&endDate=${encodeURIComponent(requestedRevenueComparisonEndDate)}`),
+       ]);
+       const [native, imported] = await Promise.all([
+
+diff --git a/client/src/lib/performance-financial-source-dates.ts b/client/src/lib/performance-financial-source-dates.ts
+index 453e170f..536c667b 100644
+--- a/client/src/lib/performance-financial-source-dates.ts
++++ b/client/src/lib/performance-financial-source-dates.ts
+@@ -42,6 +42,9 @@ export const datedNativeRevenueResponsesCompatible = (current: any, prior: any):
+   const priorRevenue = Number(prior?.totals?.revenue);
+   if (current?.success !== true || prior?.success !== true || !currentProperty || currentProperty !== priorProperty
+     || !currentCurrency || currentCurrency !== priorCurrency || !Number.isFinite(currentRevenue) || !Number.isFinite(priorRevenue)) return false;
++  if (prior.historyBasis !== undefined && (prior.startDate !== current.startDate || prior.historyBasis?.endDate !== current.endDate
++    || prior.endDate >= current.endDate || typeof prior.historyBasis?.revenue !== 'number' || !Number.isFinite(prior.historyBasis.revenue)
++    || Math.abs(prior.historyBasis.revenue - currentRevenue) >= 0.005)) return false;
+   if (!currentMetric) return currentRevenue === 0 && !priorMetric && priorRevenue === 0;
+   return priorMetric === currentMetric || (!priorMetric && priorRevenue === 0);
+ };
+
+diff --git a/server/storage.ts b/server/storage.ts
+index ac67a3c2..81974511 100644
+--- a/server/storage.ts
++++ b/server/storage.ts
+@@ -20,6 +20,7 @@ import { GOOGLE_SHEETS_SERVICE_ACCOUNT_METHOD, hydrateGoogleSheetsServiceAccount
+ import { GOOGLE_ADS_SERVICE_ACCOUNT_METHOD, getGoogleAdsServiceAccountLoginCustomerId, hydrateGoogleAdsServiceAccountConnection } from "./utils/google-ads-service-account";
+ import { assertGa4RevenueCurrencyIntegrity, assertGa4RevenueMaterializationComplete, requiresGa4RevenueMaterializationCompleteness } from "./utils/revenue-record-total";
+ import { normalizeGA4InsightsDailyMetricValues } from "../shared/ga4-insights";
++import { parseGA4FinancialNumber } from "../shared/ga4-financial-source";
+ import { GA4_OVERVIEW_LEGACY_IMPORT_START_DATE, getGA4ReportingWindowMode, getLatestGA4ReportingDate as getLatestCompleteReportingDate, getReportingComparisonBoundary, normalizeReportingTimeZone } from "./utils/reporting-timezone";
+ import { executiveSummaryDailySnapshotInputSchema, evaluateExecutiveSummaryTrajectory, type ExecutiveSummaryDailySnapshotInput, type ExecutiveSummaryRevenueHistory } from "./utils/executive-summary-daily-snapshot";
+ import { createActiveCanonicalGA4KPI, isActiveGA4KPI, updateCanonicalGA4KPI as updateCanonicalGA4KPIWithGuard } from "./utils/ga4-kpi-create-guard";
+@@ -279,6 +280,7 @@ export interface IStorage {
+   getGA4DailyMetrics(campaignId: string, propertyId: string, startDate: string, endDate: string): Promise<GA4DailyMetric[]>;
+   getLatestGA4DailyMetric(campaignId: string, propertyId: string): Promise<GA4DailyMetric | undefined>;
+   getGA4OverviewSnapshot(campaignId: string, propertyId: string): Promise<GA4OverviewSnapshot | undefined>;
++  getGA4HistoricalFinancialTotals(campaignId: string, propertyId: string, startDate: string, endDate: string, expectedCampaign: Campaign): Promise<{ revenue: number; conversions: number; historyBasis: { endDate: string; revenue: number } } | null>;
+ 
+   // LinkedIn Daily Metrics (daily facts)
+   upsertLinkedInDailyMetrics(rows: InsertLinkedInDailyMetric[]): Promise<{ upserted: number }>;
+@@ -2393,6 +2395,52 @@ export class DatabaseStorage implements IStorage {
+     return snapshot as any;
+   }
+ 
++  async getGA4HistoricalFinancialTotals(campaignId: string, propertyId: string, startDate: string, endDate: string, expectedCampaign: Campaign) {
++    const ownerId = expectedCampaign.ownerId;
++    if (!ownerId) return null;
++    return db.transaction(async (tx: any) => {
++      const [campaign] = await tx.select().from(campaigns).where(and(eq(campaigns.id, campaignId), eq(campaigns.ownerId, ownerId))).limit(1);
++      const connections = await tx.select().from(ga4Connections).where(and(eq(ga4Connections.campaignId, campaignId), eq(ga4Connections.propertyId, propertyId), eq(ga4Connections.isActive, true)));
++      const [saved] = await tx.select().from(ga4OverviewSnapshots).where(and(eq(ga4OverviewSnapshots.campaignId, campaignId), eq(ga4OverviewSnapshots.propertyId, propertyId))).limit(1);
++      const connection = connections.length === 1 ? connections[0] : null;
++      const meta = saved?.campaignBreakdown?.meta, totals = saved?.campaignBreakdown?.totals;
++      const validDate = (date: string) => /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(Date.parse(date)) && new Date(date).toISOString().slice(0, 10) === date;
++      if (!campaign || !connection || !saved || !validDate(startDate) || !validDate(endDate) || !validDate(saved.windowEnd)
++        || startDate > endDate || endDate >= saved.windowEnd || connection.importStartDate !== startDate || saved.windowStart !== startDate
++        || ['id', 'ownerId', 'clientId', 'currency', 'ga4CampaignFilter', 'reportingTimeZone'].some(key => campaign[key] !== (expectedCampaign as any)[key])
++        || meta?.propertyId !== propertyId || meta.currencyCode !== campaign.currency || meta.revenueMetric !== 'totalRevenue'
++        || typeof totals?.revenue !== 'number' || !Number.isFinite(totals.revenue)
++        || typeof totals?.conversions !== 'number' || !Number.isFinite(totals.conversions) || totals.conversions < 0) return null;
++      // Match the scope marker written with the atomically published daily history.
++      const attemptScope = JSON.stringify([campaign.ownerId, campaign.clientId, connection.propertyId, connection.connectedAt,
++        campaign.ga4CampaignFilter, campaign.reportingTimeZone, campaign.currency, connection.importStartDate]);
++      const scope = createHash('sha256').update(JSON.stringify([campaignId, connection.id, connection.method, connection.isPrimary, attemptScope])).digest('hex');
++      const history = meta.dailyHistoryRefresh;
++      if (history?.version !== 1 || history.scope !== scope || history.reportingDate !== saved.windowEnd) return null;
++      try { if (!await this.readGA4PublicationVersion(tx, campaignId)) return null; } catch { return null; }
++      const rows = await tx.select().from(ga4DailyMetrics).where(and(eq(ga4DailyMetrics.campaignId, campaignId), eq(ga4DailyMetrics.propertyId, propertyId),
++        gte(ga4DailyMetrics.date, startDate), lte(ga4DailyMetrics.date, saved.windowEnd))).orderBy(ga4DailyMetrics.date);
++      const start = Date.parse(`${startDate}T00:00:00.000Z`);
++      if (rows.length !== (Date.parse(`${saved.windowEnd}T00:00:00.000Z`) - start) / 86400000 + 1) return null;
++      let revenue = 0, conversions = 0, priorRevenue = 0, priorConversions = 0;
++      for (const [index, row] of rows.entries()) {
++        const values = normalizeGA4InsightsDailyMetricValues(row);
++        if (!values || typeof values.revenue !== 'number' || typeof values.conversions !== 'number'
++          || parseGA4FinancialNumber(row.revenue) === null || parseGA4FinancialNumber(row.conversions) === null
++          || row.campaignId !== campaignId || row.propertyId !== propertyId || row.isSimulated !== false
++          || row.date !== new Date(start + index * 86400000).toISOString().slice(0, 10)
++          || (row.revenueMetric !== 'totalRevenue' && (row.revenueMetric || values.revenue !== 0))) return null;
++        revenue += values.revenue; conversions += values.conversions;
++        if (row.date <= endDate) { priorRevenue += values.revenue; priorConversions += values.conversions; }
++      }
++      // Reject partial, stale or incompatible history instead of manufacturing a baseline.
++      if (![revenue, conversions, priorRevenue, priorConversions].every(Number.isFinite)
++        || Math.abs(revenue - totals.revenue) >= 0.005 || Math.abs(conversions - totals.conversions) > 0.000001) return null;
++      return { revenue: Number(priorRevenue.toFixed(2)), conversions: priorConversions,
++        historyBasis: { endDate: saved.windowEnd, revenue: totals.revenue } };
++    }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
++  }
++
+   async upsertLinkedInDailyMetrics(rows: InsertLinkedInDailyMetric[]): Promise<{ upserted: number }> {
+     const input = Array.isArray(rows) ? rows : [];
+     if (input.length === 0) return { upserted: 0 };
+
+diff --git a/server/routes-oauth.ts b/server/routes-oauth.ts
+index 41127d20..dddc4824 100644
+--- a/server/routes-oauth.ts
++++ b/server/routes-oauth.ts
+@@ -10131,6 +10131,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
+           if (!saved || saved.campaignId !== campaignId || saved.propertyId !== String(connection.propertyId) ||
+               saved.windowStart !== startDateUsed || saved.windowEnd !== endDateUsed || currencyCode !== campaignCurrency ||
+               !isGA4FinancialTotalsCandidate(totals)) {
++            if (validationReadOnly && requestedEndDate && req.query.financialHistory === '1') {
++              const history = await storage.getGA4HistoricalFinancialTotals(campaignId, String(connection.propertyId), startDateUsed, endDateUsed, campaign);
++              if (history) return res.json({ success: true, propertyId: String(connection.propertyId), startDate: startDateUsed, endDate: endDateUsed,
++                revenueMetric: 'totalRevenue', currencyCode: campaignCurrency, totals: { revenue: history.revenue, conversions: history.conversions },
++                historyBasis: history.historyBasis, validationReadOnly: true });
++            }
+             return res.status(503).json({ success: false, error: "Saved GA4 financial inputs are not available for this reporting window." });
+           }
+           return res.json({ success: true, propertyId: String(connection.propertyId), startDate: startDateUsed, endDate: endDateUsed,

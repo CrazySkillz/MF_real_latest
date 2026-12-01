@@ -10131,6 +10131,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
           if (!saved || saved.campaignId !== campaignId || saved.propertyId !== String(connection.propertyId) ||
               saved.windowStart !== startDateUsed || saved.windowEnd !== endDateUsed || currencyCode !== campaignCurrency ||
               !isGA4FinancialTotalsCandidate(totals)) {
+            if (validationReadOnly && requestedEndDate && req.query.financialHistory === '1') {
+              const history = await storage.getGA4HistoricalFinancialTotals(campaignId, String(connection.propertyId), startDateUsed, endDateUsed, campaign);
+              if (history) return res.json({ success: true, propertyId: String(connection.propertyId), startDate: startDateUsed, endDate: endDateUsed,
+                revenueMetric: 'totalRevenue', currencyCode: campaignCurrency, totals: { revenue: history.revenue, conversions: history.conversions },
+                historyBasis: history.historyBasis, validationReadOnly: true });
+            }
             return res.status(503).json({ success: false, error: "Saved GA4 financial inputs are not available for this reporting window." });
           }
           return res.json({ success: true, propertyId: String(connection.propertyId), startDate: startDateUsed, endDate: endDateUsed,

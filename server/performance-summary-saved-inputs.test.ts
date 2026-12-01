@@ -300,18 +300,32 @@ function visit(node: ts.Node) {
   ts.forEachChild(node, visit);
 }
 visit(routes);
-const runRevenue = async (options: { endDate?: string; readOnly?: string; saved?: any; denied?: boolean; filter?: string } = {}) => {
+const runRevenue = async (options: { endDate?: string; readOnly?: string; saved?: any; denied?: boolean; filter?: string; financialHistory?: string; history?: any } = {}) => {
   const connection = { campaignId: "campaign", propertyId: "123", method: "access_token", isActive: true, importStartDate: "2026-09-04", accessToken: "offline-only" };
   const totals = { sessions: 4472, users: 4496, conversions: 440, revenue: 114314.62 };
   const saved = options.saved === undefined ? { campaignId: "campaign", propertyId: "123", windowStart: "2026-09-04", windowEnd: "2026-11-18", campaignBreakdown: { totals, meta: { currencyCode: "EUR", revenueMetric: "totalRevenue" } } } : options.saved;
-  const storage = { getGA4Connections: vi.fn(async () => [connection]), getGA4Connection: vi.fn(async () => connection), getGA4OverviewSnapshot: vi.fn(async () => saved), updateGA4ConnectionTokens: vi.fn() };
+  const storage = { getGA4Connections: vi.fn(async () => [connection]), getGA4Connection: vi.fn(async () => connection), getGA4OverviewSnapshot: vi.fn(async () => saved), updateGA4ConnectionTokens: vi.fn(), getGA4HistoricalFinancialTotals: vi.fn(async () => options.history ?? null) };
   const ga4Service = { getTotalsWithRevenue: vi.fn(async () => ({ totals, currencyCode: "EUR" })), refreshAccessToken: vi.fn() };
   const response: any = { statusCode: 200, setHeader: vi.fn(), status(code: number) { this.statusCode = code; return this; }, json(body: any) { this.body = body; return this; } };
   const execute = compile(`return (${handler!.getText(routes)});`, { storage, ga4Service, ensureCampaignAccess: async () => options.denied ? null : ({ currency: "EUR", ga4CampaignFilter: options.filter ?? '["promo"]', reportingTimeZone: "Europe/Amsterdam" }), parseGA4CampaignFilter: JSON.parse, isNoRevenueFilter: () => false, getReportingDateWindow: () => ({ dataThroughDate: "2026-11-18" }), normalizePropertyIdForMock: (x: string) => x.replace(/^properties\//, ""), isYesopMockProperty: () => false, isSupportedGA4ConnectionMethod: () => true, resolveGA4ImportToDateWindow: (startDate: string) => ({ startDate }), isGA4FinancialTotalsCandidate, assertGA4InsightsFinancialCurrencyScope: () => {} });
-  await execute({ params: { id: "campaign" }, query: { propertyId: "123", readOnly: options.readOnly ?? "1", endDate: options.endDate ?? "2026-11-18" } }, response);
+  await execute({ params: { id: "campaign" }, query: { propertyId: "123", readOnly: options.readOnly ?? "1", endDate: options.endDate ?? "2026-11-18", financialHistory: options.financialHistory } }, response);
   return { response, storage, ga4Service };
 };
 describe("Performance Summary saved-only GA4 reads", () => {
+  it("recovers only an explicitly requested historical financial read, without provider calls or writes", async () => {
+    const history = { revenue: 40.5, conversions: 1, historyBasis: { endDate: "2026-11-18", revenue: 40.5 } };
+    const result = await runRevenue({ endDate: "2026-11-11", financialHistory: "1", history });
+    expect(result.response.statusCode).toBe(200);
+    expect(result.response.body).toMatchObject({ startDate: "2026-09-04", endDate: "2026-11-11", totals: { revenue: 40.5, conversions: 1 }, historyBasis: history.historyBasis, validationReadOnly: true });
+    expect(result.storage.getGA4HistoricalFinancialTotals).toHaveBeenCalledWith("campaign", "123", "2026-09-04", "2026-11-11", expect.objectContaining({ currency: "EUR" }));
+    expect(result.ga4Service.getTotalsWithRevenue).not.toHaveBeenCalled();
+    expect(result.storage.updateGA4ConnectionTokens).not.toHaveBeenCalled();
+    for (const options of [{}, { endDate: "2026-11-11" }, { denied: true, financialHistory: "1" }, { financialHistory: "1" }]) {
+      const untouched = await runRevenue({ ...options, history });
+      expect(untouched.storage.getGA4HistoricalFinancialTotals).not.toHaveBeenCalled();
+    }
+    expect((await runRevenue({ endDate: "2026-11-11", financialHistory: "1" })).response.statusCode).toBe(503);
+  });
   it("does not mount the auto-refreshing GA4 metrics query", () => {
     expect(page).not.toContain("/ga4-metrics`");
     expect(page).toContain("{ metrics: performanceGA4SummaryResponse.overviewTotals }");

@@ -264,7 +264,7 @@ export default function CampaignPerformanceSummary() {
     placeholderData: keepPreviousData,
     queryFn: async () => {
       const [nativeResponse, importedResponse] = await Promise.all([
-        fetch(`/api/campaigns/${campaignId}/ga4-to-date?propertyId=${encodeURIComponent(performanceGA4PropertyId)}&insightsScope=1&readOnly=1&endDate=${encodeURIComponent(requestedRevenueComparisonEndDate)}`),
+        fetch(`/api/campaigns/${campaignId}/ga4-to-date?propertyId=${encodeURIComponent(performanceGA4PropertyId)}&insightsScope=1&readOnly=1&financialHistory=1&endDate=${encodeURIComponent(requestedRevenueComparisonEndDate)}`),
         fetch(`/api/campaigns/${campaignId}/revenue-to-date?platformContext=ga4&endDate=${encodeURIComponent(requestedRevenueComparisonEndDate)}`),
       ]);
       const [native, imported] = await Promise.all([

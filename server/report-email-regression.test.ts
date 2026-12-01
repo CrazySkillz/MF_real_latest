@@ -160,7 +160,7 @@ describe("scheduled report email regression guard", () => {
     expect(source).not.toContain(".filter((source: any) => source?.revenue != null)");
   });
 
-  it("discloses the cumulative Campaign Breakdown window in scheduled GA4 Reports", () => {
+  it("uses the shared imported date header for scheduled GA4 Reports", () => {
     const source = readFileSync(GA4_SCHEDULED_PDF_FILE, "utf-8");
     const breakdownStart = source.indexOf("if (includeCampaignBreakdown)");
     const breakdownEnd = source.indexOf("if (includeLandingPages)", breakdownStart);
@@ -168,7 +168,8 @@ describe("scheduled report email regression guard", () => {
 
     expect(breakdownStart).toBeGreaterThan(-1);
     expect(breakdownEnd).toBeGreaterThan(breakdownStart);
-    expect(breakdownSection).toContain(
+    expect(source).toContain("Imported Campaign Dates:");
+    expect(breakdownSection).not.toContain(
       "Traffic metrics are cumulative from the initial GA4 import; Revenue combines native GA4 revenue from the imported data window with exact campaign-mapped imported revenue.",
     );
   });

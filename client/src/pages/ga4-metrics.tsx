@@ -3925,8 +3925,8 @@ export default function GA4Metrics() {
         `Client: ${headerClientName}`,
         `Campaign: ${String((campaign as any)?.name || "—")}`,
         `GA4 Property ID: ${provenancePropertyId || provenanceProperty}`,
-        `Property Campaigns: ${headerPropertyCampaigns}`,
-        `Property imported dates: ${overviewGA4ReportingStartDate && overviewGA4ReportingDate ? `${formatReportingDateLabel(overviewGA4ReportingStartDate)} – ${formatReportingDateLabel(overviewGA4ReportingDate)}` : "Not available yet"}`,
+        `Imported Campaigns: ${headerPropertyCampaigns}`,
+        `Imported Campaign Dates: ${overviewGA4ReportingStartDate && overviewGA4ReportingDate ? `${formatReportingDateLabel(overviewGA4ReportingStartDate)} – ${formatReportingDateLabel(overviewGA4ReportingDate)}` : "Not available yet"}`,
       ].map(line => wrapPdfText(line, CW - 12));
       const height = metadata.reduce((sum, lines) => sum + lines.length * 5 + 2, 0) + 10;
       doc.setFillColor(...C.cardBg); doc.roundedRect(MX, y, CW, height, 3, 3, "F");
@@ -4116,7 +4116,7 @@ export default function GA4Metrics() {
             fC(Number(c?.revenue || 0)),
           ]),
           [52, 22, 20, 28, 26, 36],
-          "Traffic metrics are cumulative from the initial GA4 import; Revenue combines native GA4 revenue from the imported data window with exact campaign-mapped imported revenue.",
+          undefined,
           "No campaign breakdown data available for this date range.",
         );
       }
@@ -6930,8 +6930,8 @@ export default function GA4Metrics() {
                 <div data-testid="insights-scope-client"><span className="font-medium text-foreground">Client:</span> {headerClientName}</div>
                 <div data-testid="insights-scope-campaign"><span className="font-medium text-foreground">Campaign:</span> {campaign.name}</div>
                 <div data-testid="insights-scope-property"><span className="font-medium text-foreground">GA4 Property ID:</span> {ga4ConnectionUsable ? (provenancePropertyId || provenanceProperty) : "Unavailable"}</div>
-                <div data-testid="insights-scope-filter"><span className="font-medium text-foreground">Property Campaigns:</span> {headerPropertyCampaigns}</div>
-                <div data-testid="ga4-imported-dates"><span className="font-medium text-foreground">Property imported dates:</span> {overviewGA4ReportingStartDate && overviewGA4ReportingDate
+                <div data-testid="insights-scope-filter"><span className="font-medium text-foreground">Imported Campaigns:</span> {headerPropertyCampaigns}</div>
+                <div data-testid="ga4-imported-dates"><span className="font-medium text-foreground">Imported Campaign Dates:</span> {overviewGA4ReportingStartDate && overviewGA4ReportingDate
                   ? `${formatReportingDateLabel(overviewGA4ReportingStartDate)} – ${formatReportingDateLabel(overviewGA4ReportingDate)}`
                   : "Not available yet"}</div>
               </CardContent>
@@ -7131,7 +7131,7 @@ export default function GA4Metrics() {
                 <TabsContent value="overview" className="fade-in">
                   <div className="space-y-8">
                     <div className="text-sm text-muted-foreground/70" data-testid="ga4-overview-reporting-dates">
-                      <p><span className="font-medium">Last successful update:</span> {overviewGA4UpdatedAt} | <span className="font-medium">Scheduled refreshes:</span> {overviewRefreshSchedule}</p>
+                      <p><span className="font-medium">Last successful update:</span> {overviewGA4UpdatedAt}{overviewGA4UpdatedAt !== "Not available yet" ? ` (${overviewGA4ReportingTimeZone})` : ""} | <span className="font-medium">Scheduled refreshes:</span> {overviewRefreshSchedule}</p>
                     </div>
                     {/* Summary Cards */}
                     <div>
@@ -7142,7 +7142,15 @@ export default function GA4Metrics() {
                       <div className="grid gap-4 md:grid-cols-3 lg:grid-cols-6">
                         <Card>
                           <CardContent className="p-5">
-                            <p className="text-sm font-medium text-muted-foreground/70">Sessions</p>
+                            <div className="flex items-center gap-1">
+                              <p className="text-sm font-medium text-muted-foreground/70">Sessions</p>
+                              <UITooltip>
+                                <TooltipTrigger asChild>
+                                  <button type="button" className="inline-flex" aria-label="About Sessions"><AlertCircle className="w-3.5 h-3.5 text-muted-foreground/70" /></button>
+                                </TooltipTrigger>
+                                <TooltipContent className="max-w-xs bg-slate-900 text-white border-slate-700">Sessions recorded by GA4 for the imported campaigns and dates. One user can have multiple sessions.</TooltipContent>
+                              </UITooltip>
+                            </div>
                             <p className="text-2xl font-bold text-foreground mt-1">
                               {renderSummaryValue(formatNumber(overviewSummaryTotals.sessions || 0))}
                             </p>
@@ -7154,7 +7162,7 @@ export default function GA4Metrics() {
                               <p className="text-sm font-medium text-muted-foreground/70">Users</p>
                               <UITooltip>
                                 <TooltipTrigger asChild>
-                                  <button type="button" className="inline-flex">
+                                  <button type="button" className="inline-flex" aria-label="About Users">
                                     <AlertCircle className="w-3.5 h-3.5 text-muted-foreground/70" />
                                   </button>
                                 </TooltipTrigger>
@@ -7170,7 +7178,15 @@ export default function GA4Metrics() {
                         </Card>
                         <Card>
                           <CardContent className="p-5">
-                            <p className="text-sm font-medium text-muted-foreground/70">Conversions</p>
+                            <div className="flex items-center gap-1">
+                              <p className="text-sm font-medium text-muted-foreground/70">Conversions</p>
+                              <UITooltip>
+                                <TooltipTrigger asChild>
+                                  <button type="button" className="inline-flex" aria-label="About Conversions"><AlertCircle className="w-3.5 h-3.5 text-muted-foreground/70" /></button>
+                                </TooltipTrigger>
+                                <TooltipContent className="max-w-xs bg-slate-900 text-white border-slate-700">GA4 key events attributed to the imported campaigns and dates. A session can contain more than one conversion.</TooltipContent>
+                              </UITooltip>
+                            </div>
                             <p className="text-2xl font-bold text-foreground mt-1">
                               {renderSummaryValue(formatConversionCredit(overviewSummaryTotals.conversions || 0))}
                             </p>
@@ -7178,7 +7194,15 @@ export default function GA4Metrics() {
                         </Card>
                         <Card>
                           <CardContent className="p-5">
-                            <p className="text-sm font-medium text-muted-foreground/70">Engagement Rate</p>
+                            <div className="flex items-center gap-1">
+                              <p className="text-sm font-medium text-muted-foreground/70">Engagement Rate</p>
+                              <UITooltip>
+                                <TooltipTrigger asChild>
+                                  <button type="button" className="inline-flex" aria-label="About Engagement Rate"><AlertCircle className="w-3.5 h-3.5 text-muted-foreground/70" /></button>
+                                </TooltipTrigger>
+                                <TooltipContent className="max-w-xs bg-slate-900 text-white border-slate-700">Percentage of sessions GA4 classifies as engaged, across the imported campaigns and dates.</TooltipContent>
+                              </UITooltip>
+                            </div>
                             <p className="text-2xl font-bold text-foreground mt-1">
                               {renderSummaryValue(overviewSummaryTotals.sessions > 0 ? formatPercentage(rateToPercent(overviewSummaryEngagementRate)) : "Unavailable")}
                             </p>
@@ -7186,7 +7210,15 @@ export default function GA4Metrics() {
                         </Card>
                         <Card>
                           <CardContent className="p-5">
-                            <p className="text-sm font-medium text-muted-foreground/70">Conv. Rate</p>
+                            <div className="flex items-center gap-1">
+                              <p className="text-sm font-medium text-muted-foreground/70">Conv. Rate</p>
+                              <UITooltip>
+                                <TooltipTrigger asChild>
+                                  <button type="button" className="inline-flex" aria-label="About Conversion Rate"><AlertCircle className="w-3.5 h-3.5 text-muted-foreground/70" /></button>
+                                </TooltipTrigger>
+                                <TooltipContent className="max-w-xs bg-slate-900 text-white border-slate-700">Percentage of sessions with at least one key event, using GA4’s session conversion rate for the imported campaigns and dates.</TooltipContent>
+                              </UITooltip>
+                            </div>
                             <p className="text-2xl font-bold text-foreground mt-1">
                               {renderSummaryValue(overviewSummaryTotals.sessions > 0
                                 ? (overviewSummaryTotals.conversionRate === null ? 'Unavailable' : formatPct(overviewSummaryTotals.conversionRate))
@@ -7201,7 +7233,7 @@ export default function GA4Metrics() {
                     <div>
                       <div className="mb-3">
                         <h3 className="text-base font-semibold text-foreground">Revenue & Financial</h3>
-                        <p className="text-sm text-muted-foreground/70">Connected-source financial performance and return on investment</p>
+                        <p className="text-sm text-muted-foreground/70">Connected-source financial inputs &amp; performance</p>
                       </div>
                       {/* Revenue, Spend, and Pipeline Proxy cards — always show when any financial data exists */}
                       <div className="grid gap-5 lg:grid-cols-3">
@@ -7379,7 +7411,6 @@ export default function GA4Metrics() {
                     <div>
                       <div className="mb-3">
                         <h3 className="text-base font-semibold text-foreground">Campaign Breakdown</h3>
-                        <p className="text-sm text-muted-foreground/70">Traffic metrics are cumulative from the initial GA4 import; Revenue combines native GA4 revenue from the imported data window with exact campaign-mapped imported revenue.</p>
                       </div>
                       <Card>
                         <CardContent className="p-6">
@@ -7449,7 +7480,6 @@ export default function GA4Metrics() {
                     <div>
                       <div className="mb-3">
                         <h3 className="text-base font-semibold text-foreground">Conversion Events</h3>
-                        <p className="text-sm text-muted-foreground/70">Cumulative from the initial GA4 import through {overviewGA4ReportingDate || "the last successful update"} for this property and campaign scope</p>
                       </div>
                       <Card>
                         <CardContent className="p-6">
@@ -7515,9 +7545,7 @@ export default function GA4Metrics() {
                     <div>
                       <div className="mb-3">
                         <h3 className="text-base font-semibold text-foreground">Landing Pages</h3>
-                        <p className="text-sm text-muted-foreground/70">{ga4LandingPages?.meta?.historyLimited
-                          ? `Data from ${ga4LandingPages.meta.startDate} through ${ga4LandingPages.meta.endDate}. Earlier landing page data is unavailable in GA4.`
-                          : `Cumulative from the initial GA4 import through ${overviewGA4ReportingDate || "the last successful update"} for this property and campaign scope`}</p>
+                        {ga4LandingPages?.meta?.historyLimited && <p className="text-sm text-muted-foreground/70">{`Data from ${ga4LandingPages.meta.startDate} through ${ga4LandingPages.meta.endDate}. Earlier landing page data is unavailable in GA4.`}</p>}
                       </div>
                       <Card>
                         <CardContent className="p-6">

@@ -46,7 +46,7 @@ describe("GA4 UI regression guard", () => {
     expect(headerSection).toContain("Client:");
     expect(headerSection).toContain("Campaign:");
     expect(headerSection).toContain("GA4 Property ID:");
-    expect(headerSection).toContain("Property Campaigns:");
+    expect(headerSection).toContain("Imported Campaigns:");
     expect(headerSection).not.toContain("Last updated:");
     expect(ga4Metrics).not.toContain("Back to main Campaign Overview");
   });
@@ -251,10 +251,11 @@ describe("GA4 UI regression guard", () => {
     expect(conversionMethod).toContain("dateRanges: [{ startDate: dateRange, endDate }]");
   });
 
-  it("labels the cumulative Campaign Breakdown revenue window explicitly", () => {
+  it("uses the imported date header without repeating the Campaign Breakdown caption", () => {
     const ga4Metrics = readClient("pages/ga4-metrics.tsx");
 
-    expect(ga4Metrics).toContain(
+    expect(ga4Metrics).toContain("Imported Campaign Dates:");
+    expect(ga4Metrics).not.toContain(
       "Traffic metrics are cumulative from the initial GA4 import; Revenue combines native GA4 revenue from the imported data window with exact campaign-mapped imported revenue.",
     );
   });
@@ -743,7 +744,7 @@ describe("GA4 UI regression guard", () => {
     expect(ga4Metrics).not.toContain(".filter((source: any) => source.revenue != null)");
   });
 
-  it("discloses the cumulative Campaign Breakdown window in browser-generated GA4 Reports", () => {
+  it("uses the shared imported date header for browser-generated GA4 Reports", () => {
     const ga4Metrics = readClient("pages/ga4-metrics.tsx");
     const breakdownStart = ga4Metrics.indexOf("if (includeOverviewCampaignBreakdown)");
     const breakdownEnd = ga4Metrics.indexOf("if (includeOverviewLandingPages)", breakdownStart);
@@ -751,7 +752,8 @@ describe("GA4 UI regression guard", () => {
 
     expect(breakdownStart).toBeGreaterThan(-1);
     expect(breakdownEnd).toBeGreaterThan(breakdownStart);
-    expect(breakdownSection).toContain(
+    expect(ga4Metrics).toContain("Imported Campaign Dates:");
+    expect(breakdownSection).not.toContain(
       "Traffic metrics are cumulative from the initial GA4 import; Revenue combines native GA4 revenue from the imported data window with exact campaign-mapped imported revenue.",
     );
   });

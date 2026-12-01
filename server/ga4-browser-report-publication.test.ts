@@ -481,7 +481,7 @@ describe("Browser Overview reports without a Spend source", () => {
   });
   it("matches the website scope header and omits the removed Overview notes", async () => {
     const report = await render({ ga4DailyResp: { reportingMode: "initial_import_to_latest_available_day" }, ga4RefreshStatusText: "Waiting for scheduled GA4 refresh" });
-    for (const value of ["Client: Example Client", "Campaign: Ptomo", "GA4 Property ID: 123", "Property Campaigns: sale, search", "Property imported dates: Sep 4, 2026 – Oct 16, 2026"]) expect(report.content).toContain(value);
+    for (const value of ["Client: Example Client", "Campaign: Ptomo", "GA4 Property ID: 123", "Imported Campaigns: sale, search", "Imported Campaign Dates: Sep 4, 2026 – Oct 16, 2026"]) expect(report.content).toContain(value);
     for (const removed of ["Performance Overview", "Includes available data", "Users are distinct GA4 users", "GA4 metrics (Summary and tables)", "Financial GA4 inputs cover", "Scheduled refreshes", "Recent figures are provisional", "Waiting for scheduled GA4 refresh", "Last successful update:", "Generated:", "Filter:"]) expect(report.content).not.toContain(removed);
     expect(report("Sessions")).toBe("2,977"); expect(report("Total Revenue")).toBe("EUR 65,659.50");
   });
@@ -521,20 +521,15 @@ describe("Browser Overview reports without a Spend source", () => {
   });
   it("respects custom Summary selection without unrelated financial metadata or sections", async () => {
     const report = await render({}, "custom", customOverview("summary"));
-    expect(report.content).toContain("Property imported dates: Sep 4, 2026 – Oct 16, 2026");
+    expect(report.content).toContain("Imported Campaign Dates: Sep 4, 2026 – Oct 16, 2026");
     for (const excluded of ["09:30 PM", "Pipeline Proxy", "Landing Pages", "Conversion Events", "Campaign Breakdown"]) expect(report.content).not.toContain(excluded);
   });
-  it("wraps the Campaign Breakdown explanation within the page and above its table", async () => {
+  it("keeps Campaign Breakdown values without the redundant caption", async () => {
     const report = await render({ campaignBreakdownAgg: [{ name: "yesop_brand_search", sessions: 2068, users: 2069, conversions: 219, conversionRate: 10.3, revenue: 56998.10 }] });
-    const first = report.drawn.findIndex(line => line.text.startsWith("Traffic metrics are cumulative"));
-    const header = report.drawn.findIndex((line, index) => index > first && line.text === "CAMPAIGN");
-    const note = report.drawn.slice(first, header);
-    expect(note.length).toBeGreaterThan(1);
-    for (const line of note) {
-      expect(line.x + line.width).toBeLessThanOrEqual(194.01);
-      expect(line.y).toBeLessThan(report.drawn[header].y);
-      expect(line.page).toBe(report.drawn[header].page);
-    }
+    expect(report.content).not.toContain("Traffic metrics are cumulative");
+    expect(report.content).toContain("Imported Campaign Dates: Sep 4, 2026 – Oct 16, 2026");
+    expect(report.words).toContain("CAMPAIGN");
+    expect(report.words).toContain("yesop_brand_search");
     expect(report.content).toContain("EUR 56,998.10");
   });
   it.each(["overview", "spend", "performance"])("downloads the actual %s PDF with missing Spend marked unavailable", async section => {

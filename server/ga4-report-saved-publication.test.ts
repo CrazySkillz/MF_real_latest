@@ -86,7 +86,7 @@ describe("GA4 report saved publication", () => {
     const configuration = type === "custom" ? { sections: { overview: true }, subsections: { overview: { summary: true, revenue: true, spend: true, performance: true } } } : undefined;
     expect((await build(type, configuration))?.length).toBeGreaterThan(100);
     expect(printed.join(" ")).not.toContain("provisional");
-    expect(printed.join(" ")).toContain("Property imported dates: Oct 15, 2026 – Oct 16, 2026");
+    expect(printed.join(" ")).toContain("Imported Campaign Dates: Oct 15, 2026 – Oct 16, 2026");
     expect(printed.join(" ")).toContain("130.01");
     expect(printed.join(" ")).toContain("20.00");
     for (const mock of Object.values(provider)) expect(mock).not.toHaveBeenCalled();
@@ -102,7 +102,7 @@ describe("GA4 report saved publication", () => {
     await build();
     expect(storageMock.getClients).toHaveBeenCalledWith("owner-1");
     const text = printed.join("\n");
-    for (const value of [`Client: ${matching ? "Example Client" : "—"}`, "Campaign: Sale", `GA4 Property ID: ${propertyId}`, "Property Campaigns: sale", "Property imported dates: Oct 15, 2026 – Oct 16, 2026"]) expect(text).toContain(value);
+    for (const value of [`Client: ${matching ? "Example Client" : "—"}`, "Campaign: Sale", `GA4 Property ID: ${propertyId}`, "Imported Campaigns: sale", "Imported Campaign Dates: Oct 15, 2026 – Oct 16, 2026"]) expect(text).toContain(value);
     for (const value of ["Other owner client", "Other campaign client", "Performance Overview", "Generated:", "Filter:", "Waiting for scheduled GA4 refresh"]) expect(text).not.toContain(value);
     for (const mock of Object.values(provider)) expect(mock).not.toHaveBeenCalled();
   });

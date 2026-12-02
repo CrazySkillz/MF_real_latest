@@ -154,12 +154,21 @@ describe("Executive Summary historical route", () => {
     const snapshot = buildExecutiveSummaryDailySnapshotInput({ campaignId: f.campaign.id, currency: "EUR", ga4PropertyId: "123", ga4CampaignFilter: f.campaign.ga4CampaignFilter, performanceSummary: f.outcome.performanceSummary });
     const current: any = { campaignId: f.campaign.id, reportingDate: snapshot.reportingDate, snapshotType: "executive_summary_daily", metrics: { executiveSummaryDaily: snapshot } };
     const history: any = { revenue: 40.5, conversions: 1, historyBasis: { endDate: "2026-12-02", revenue: 40.5 } };
+    if (issue.startsWith("hubspot")) {
+      snapshot.sourceSignature.push("revenue_source:hubspot:configuration_sha256:verified");
+      snapshot.totals.revenue = { ...snapshot.totals.revenue, value: 411.25 };
+      history.revenue = issue === "hubspot-zero" ? 0 : 112.7; history.importedRevenue = 0;
+      Object.assign(history.historyBasis, { revenue: 211.25, importedRevenue: 200, revenueSourceSignature: ["revenue_source:hubspot:configuration_sha256:verified"] });
+      if (issue === "hubspot-changed-source") history.historyBasis.revenueSourceSignature = ["other"];
+      if (issue === "hubspot-changed-total") history.historyBasis.importedRevenue = 199;
+      if (issue === "hubspot-changed-date") history.historyBasis.endDate = "2026-12-01";
+    }
     if (issue === "basis-date") history.historyBasis.endDate = "2026-12-01";
     if (issue === "basis-total") history.historyBasis.revenue = 99;
     if (issue === "currency") f.campaign.currency = "USD";
     if (issue === "scope") f.campaign.ga4CampaignFilter = '["other"]';
     const storage = { getExecutiveSummaryDailyComparisonData: vi.fn().mockResolvedValue({ current, previous: null }),
-      getRevenueSources: vi.fn().mockResolvedValue(issue === "imported-revenue" ? [{ id: "imported" }] : []),
+      getRevenueSources: vi.fn().mockResolvedValue(issue === "imported-revenue" || issue.startsWith("hubspot") ? [{ id: "imported" }] : []),
       getGA4HistoricalFinancialTotals: vi.fn().mockResolvedValue(issue === "incomplete" ? null : history) };
     const deps = { storage, parseExecutiveSummaryDailySnapshot, evaluateExecutiveSummaryTrajectory, evaluateExecutiveSummaryTrajectoryFromFinancialDaily, resolveCampaignCumulativeFinancials, getReportingDateWindow: () => ({ endDate: "2026-12-02" }) };
     const execute = new Function(...Object.keys(deps), ts.transpileModule(`return (${handler});`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText)(...Object.values(deps));
@@ -175,7 +184,14 @@ describe("Executive Summary historical route", () => {
     expect(validateExecutiveTrajectoryResponse(data, f.outcome, f.campaign)).toBe(data);
     expect(handler).not.toContain("resolveFinancialDailyComparisonPrevious");
   });
-  it.each(["incomplete", "basis-date", "basis-total", "currency", "scope", "imported-revenue"])("withholds a comparison for %s history", async issue => {
+  it("uses verified HubSpot history only in memory and keeps the current revenue unchanged", async () => {
+    const { data, storage, f } = await run("hubspot");
+    expect(storage.getGA4HistoricalFinancialTotals).toHaveBeenCalledWith("campaign", "123", "2025-11-20", "2026-11-25", f.campaign, true);
+    expect(data).toMatchObject({ available: true, trajectory: "accelerating", source: "dated_revenue_history", basis: { revenue: { value: 411.25 } } });
+    expect(data.trendPercentage).toBeCloseTo(264.9068, 3);
+    expect(handler).not.toContain("upsert");
+  });
+  it.each(["incomplete", "basis-date", "basis-total", "currency", "scope", "imported-revenue", "hubspot-zero", "hubspot-changed-source", "hubspot-changed-total", "hubspot-changed-date"])("withholds a comparison for %s history", async issue => {
     const { data } = await run(issue); expect(data.available).toBe(false); expect(data.trendPercentage).toBeNull();
   });
 });

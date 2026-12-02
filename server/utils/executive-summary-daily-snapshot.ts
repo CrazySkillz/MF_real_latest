@@ -105,7 +105,7 @@ export function buildExecutiveSummaryFinancialSourceIdentity(source: any) {
   };
 }
 
-const formatFinancialSourceIdentity = (kind: "revenue_source" | "spend_source", identity: any) => {
+export const formatFinancialSourceIdentity = (kind: "revenue_source" | "spend_source", identity: any) => {
   if (identity && typeof identity === "object" && !Array.isArray(identity)) {
     const id = String(identity.id || "").trim();
     const fingerprint = String(identity.configurationFingerprint || "").trim().toLowerCase();

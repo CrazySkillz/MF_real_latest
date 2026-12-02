@@ -31,7 +31,18 @@ export const resolveSavedTrendNativeRevenue = (response: any, args: {
   const { campaignId, propertyId, comparisonDate, currency, outcomeTotals } = args;
   const summary = outcomeTotals?.performanceSummary, window = summary?.currentValueWindow;
   const inputs = outcomeTotals?.financialInputs?.revenue;
-  const native = Array.isArray(inputs) && inputs.length === 1 ? inputs[0] : null;
+  const native = Array.isArray(inputs) ? inputs.find((input: any) => input.id === "ga4_native_revenue") : null;
+  const imported = Array.isArray(inputs) ? inputs.filter((input: any) => input.id !== "ga4_native_revenue") : [];
+  const importedCurrent = imported.reduce((sum: number, input: any) => sum + input.value, 0);
+  if (!Array.isArray(inputs) || new Set(inputs.map((input: any) => input.id)).size !== inputs.length
+    || imported.some((input: any) => !input.id || input.campaignId !== campaignId || input.currency !== currency
+      || input.currencyVerified !== true || input.scopeMode !== "source_to_date" || input.startDate !== "1900-01-01"
+      || input.endDate !== window?.dataThroughDate || typeof input.value !== "number" || !Number.isFinite(input.value))
+    || (imported.length > 0 && (typeof response?.importedRevenue !== "number" || !Number.isFinite(response.importedRevenue)
+      || typeof response.historyBasis?.importedRevenue !== "number" || !Number.isFinite(response.historyBasis.importedRevenue)
+      || Math.abs(response.historyBasis.importedRevenue - importedCurrent) >= 0.005
+      || JSON.stringify(response.historyBasis?.revenueSourceIds) !== JSON.stringify(imported.map((input: any) => input.id).sort())))
+    || (!imported.length && response?.importedRevenue !== undefined && response.importedRevenue !== 0)) return null;
   const mainSources = summary?.sources?.filter((source: any) => source?.connected === true && source.category !== "financial");
   if (summary?.campaignId !== campaignId || mainSources?.length !== 1 || mainSources[0]?.id !== "ga4"
     || native?.id !== "ga4_native_revenue" || native.campaignId !== campaignId || native.currency !== currency
@@ -45,8 +56,8 @@ export const resolveSavedTrendNativeRevenue = (response: any, args: {
     || response.historyBasis?.endDate !== native.endDate
     || [native.value, response.totals?.revenue, response.historyBasis?.revenue].some(value => typeof value !== "number" || !Number.isFinite(value))
     || Math.abs(response.historyBasis.revenue - native.value) >= 0.005
-    || Math.abs(Number(summary.totals.revenue.value) - native.value) >= 0.005) return null;
-  return response.totals.revenue;
+    || Math.abs(Number(summary.totals.revenue.value) - native.value - importedCurrent) >= 0.005) return null;
+  return response.totals.revenue + (response.importedRevenue ?? 0);
 };
 
 export type TrendConsumerMode = "pending" | "unavailable" | "cumulative_ga4" | "aggregate";

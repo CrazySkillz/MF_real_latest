@@ -22,7 +22,7 @@ import { assertGa4RevenueCurrencyIntegrity, assertGa4RevenueMaterializationCompl
 import { normalizeGA4InsightsDailyMetricValues } from "../shared/ga4-insights";
 import { parseGA4FinancialNumber } from "../shared/ga4-financial-source";
 import { GA4_OVERVIEW_LEGACY_IMPORT_START_DATE, getGA4ReportingWindowMode, getLatestGA4ReportingDate as getLatestCompleteReportingDate, getReportingComparisonBoundary, normalizeReportingTimeZone } from "./utils/reporting-timezone";
-import { executiveSummaryDailySnapshotInputSchema, evaluateExecutiveSummaryTrajectory, type ExecutiveSummaryDailySnapshotInput, type ExecutiveSummaryRevenueHistory } from "./utils/executive-summary-daily-snapshot";
+import { executiveSummaryDailySnapshotInputSchema, evaluateExecutiveSummaryTrajectory, buildExecutiveSummaryFinancialSourceIdentity, formatFinancialSourceIdentity, type ExecutiveSummaryDailySnapshotInput, type ExecutiveSummaryRevenueHistory } from "./utils/executive-summary-daily-snapshot";
 import { createActiveCanonicalGA4KPI, isActiveGA4KPI, updateCanonicalGA4KPI as updateCanonicalGA4KPIWithGuard } from "./utils/ga4-kpi-create-guard";
 import { resolveGA4KpiMetricIdentity } from "../shared/ga4-kpi-metric-identity";
 import { normalizeShopifyDomain, resolveNewestShopifyOauthCredential } from "./utils/shopify-provider";
@@ -279,7 +279,7 @@ export interface IStorage {
   getGA4DailyMetrics(campaignId: string, propertyId: string, startDate: string, endDate: string): Promise<GA4DailyMetric[]>;
   getLatestGA4DailyMetric(campaignId: string, propertyId: string): Promise<GA4DailyMetric | undefined>;
   getGA4OverviewSnapshot(campaignId: string, propertyId: string): Promise<GA4OverviewSnapshot | undefined>;
-  getGA4HistoricalFinancialTotals(campaignId: string, propertyId: string, startDate: string, endDate: string, expectedCampaign: Campaign): Promise<{ revenue: number; conversions: number; historyBasis: { endDate: string; revenue: number } } | null>;
+  getGA4HistoricalFinancialTotals(campaignId: string, propertyId: string, startDate: string, endDate: string, expectedCampaign: Campaign, includeImportedRevenue?: boolean): Promise<{ revenue: number; conversions: number; importedRevenue?: number; historyBasis: { endDate: string; revenue: number; importedRevenue?: number; revenueSourceIds?: string[]; revenueSourceSignature?: string[] } } | null>;
 
   // LinkedIn Daily Metrics (daily facts)
   upsertLinkedInDailyMetrics(rows: InsertLinkedInDailyMetric[]): Promise<{ upserted: number }>;
@@ -2373,7 +2373,7 @@ export class DatabaseStorage implements IStorage {
     return snapshot as any;
   }
 
-  async getGA4HistoricalFinancialTotals(campaignId: string, propertyId: string, startDate: string, endDate: string, expectedCampaign: Campaign) {
+  async getGA4HistoricalFinancialTotals(campaignId: string, propertyId: string, startDate: string, endDate: string, expectedCampaign: Campaign, includeImportedRevenue = false) {
     const ownerId = expectedCampaign.ownerId;
     if (!ownerId) return null;
     return db.transaction(async (tx: any) => {
@@ -2414,8 +2414,61 @@ export class DatabaseStorage implements IStorage {
       // Reject partial, stale or incompatible history instead of manufacturing a baseline.
       if (![revenue, conversions, priorRevenue, priorConversions].every(Number.isFinite)
         || Math.abs(revenue - totals.revenue) >= 0.005 || Math.abs(conversions - totals.conversions) > 0.000001) return null;
-      return { revenue: Number(priorRevenue.toFixed(2)), conversions: priorConversions,
+      const result = { revenue: Number(priorRevenue.toFixed(2)), conversions: priorConversions,
         historyBasis: { endDate: saved.windowEnd, revenue: totals.revenue } };
+      if (!includeImportedRevenue) return result;
+      // Opt-in comparison evidence only: use one saved publication and dated HubSpot
+      // records in this read-only transaction. Existing native-only readers are unchanged.
+      const sources = await tx.select().from(revenueSources).where(and(eq(revenueSources.campaignId, campaignId),
+        eq(revenueSources.isActive, true), or(eq(revenueSources.platformContext, 'ga4'), isNull(revenueSources.platformContext))));
+      try {
+        for (const source of sources) {
+          const config = typeof source.mappingConfig === 'string' ? JSON.parse(source.mappingConfig) : source.mappingConfig;
+          if (source.campaignId !== campaignId || source.isActive !== true || source.currency !== campaign.currency
+            || source.sourceType !== 'hubspot' || !String(config?.dateField || '').trim()
+            || config.dailyMaterialization !== 'selected_date_field_v1') return null;
+        }
+        const records = await tx.select().from(revenueRecords).where(and(eq(revenueRecords.campaignId, campaignId),
+          inArray(revenueRecords.revenueSourceId, sources.map((source: any) => source.id)),
+          gte(revenueRecords.date, '1900-01-01'), lte(revenueRecords.date, saved.windowEnd)));
+        if (records.some((row: any) => !validDate(row.date) || row.campaignId !== campaignId
+          || !sources.some((source: any) => source.id === row.revenueSourceId) || parseGA4FinancialNumber(row.revenue) === null)) return null;
+        assertGa4RevenueMaterializationComplete(sources, records);
+        assertGa4RevenueCurrencyIntegrity(records.map((row: any) => ({ ...row, sourceCurrency: campaign.currency })), campaign.currency);
+        const totalAt = (date: string) => {
+          const bySource = new Map<string, { aggregate: number; subCampaign: number; hasAggregate: boolean }>();
+          for (const row of records.filter((row: any) => row.date <= date)) {
+            const value = bySource.get(row.revenueSourceId) || { aggregate: 0, subCampaign: 0, hasAggregate: false };
+            if (row.subCampaignUrn) value.subCampaign += Number(row.revenue);
+            else { value.aggregate += Number(row.revenue); value.hasAggregate = true; }
+            bySource.set(row.revenueSourceId, value);
+          }
+          return Number(Array.from(bySource.values()).reduce((sum, value) => sum
+            + selectMaterializedRevenueTotal(value.aggregate, value.subCampaign, value.hasAggregate), 0).toFixed(2));
+        };
+        const [financial] = await tx.select().from(metricSnapshots).where(and(eq(metricSnapshots.campaignId, campaignId),
+          eq(metricSnapshots.snapshotType, 'financial_daily'), eq(metricSnapshots.reportingDate, saved.windowEnd))).limit(1);
+        const receipt = financial?.metrics?.revenuePublication, publication = await this.readGA4RevenuePublication(tx, campaignId, saved.windowEnd);
+        const parsed = financialDailySnapshotInputSchema.safeParse({ ...financial?.metrics?.financialDaily, campaignId: financial?.campaignId, reportingDate: financial?.reportingDate });
+        const currentImported = totalAt(saved.windowEnd), sourceIds: string[] = sources.map((source: any) => String(source.id)).sort();
+        if (!parsed.success || parsed.data.currency !== campaign.currency || parsed.data.currentValueWindow.startDate !== startDate
+          || parsed.data.currentValueWindow.mode !== getGA4ReportingWindowMode()
+          || parsed.data.currentValueWindow.endDate !== saved.windowEnd || parsed.data.currentValueWindow.dataThroughDate !== saved.windowEnd
+          || (parsed.data.currentValueWindow.nativeDataThroughDate && parsed.data.currentValueWindow.nativeDataThroughDate !== saved.windowEnd)
+          || parsed.data.currentValueWindow.reportingTimeZone !== campaign.reportingTimeZone
+          || !parsed.data.inputs.revenue.available || Math.abs(Number(parsed.data.inputs.revenue.value) - totals.revenue - currentImported) >= 0.005
+          || !isDeepStrictEqual([...parsed.data.inputs.revenue.sources].sort(), ['ga4', ...sourceIds.map(id => `revenue-source:${id}`)].sort())
+          || receipt?.version !== 1 || receipt.reportingDate !== saved.windowEnd || !receipt.workId
+          || !isDeepStrictEqual(receipt.sources, publication.sources) || !isDeepStrictEqual(receipt.pipelineSources, publication.pipelineSources)
+          || !Array.isArray(receipt.pendingSourceIds) || receipt.pendingSourceIds.length > 0) return null;
+        const [work] = await tx.select().from(ga4RefreshWork).where(and(eq(ga4RefreshWork.id, receipt.workId),
+          eq(ga4RefreshWork.campaignId, campaignId), eq(ga4RefreshWork.reportingDate, saved.windowEnd), eq(ga4RefreshWork.status, 'completed'))).limit(1);
+        if (!work || work.scopeHash.startsWith('invalidated:')) return null;
+        const currentScope = await this.readGA4RefreshWorkScope(tx, campaignId, ownerId, { workId: receipt.workId, readOnly: true });
+        if (!currentScope || currentScope.scopeHash !== work.scopeHash) return null;
+        return { ...result, importedRevenue: totalAt(endDate), historyBasis: { ...result.historyBasis, importedRevenue: currentImported,
+          revenueSourceIds: sourceIds, revenueSourceSignature: sources.map((source: any) => formatFinancialSourceIdentity('revenue_source', buildExecutiveSummaryFinancialSourceIdentity(source))).sort() } };
+      } catch { return null; }
     }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
   }
 

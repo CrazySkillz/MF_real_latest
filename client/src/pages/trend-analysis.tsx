@@ -197,11 +197,11 @@ export default function TrendAnalysis() {
     refetchOnWindowFocus: true,
   });
 
-  // This fallback only reads verified saved native revenue; it never derives through a provider refresh.
-  const nativeRevenueOnly = outcomeTotals?.financialInputs?.revenue?.length === 1
-    && outcomeTotals.financialInputs.revenue[0]?.id === "ga4_native_revenue"
+  // Reconstruct only from publication-verified saved native and dated imported revenue.
+  const savedRevenueScope = outcomeTotals?.financialInputs?.revenue?.some((input: any) => input.id === "ga4_native_revenue")
     && outcomeTotals.performanceSummary?.sources?.filter((source: any) => source?.connected && source.category !== "financial").every((source: any) => source.id === "ga4");
-  const savedRevenueEnabled = !!campaignId && !!trendGA4PropertyId && !!trendComparisonDate && nativeRevenueOnly
+  const savedImportedRevenue = !!outcomeTotals?.financialInputs?.revenue?.some((input: any) => input.id !== "ga4_native_revenue");
+  const savedRevenueEnabled = !!campaignId && !!trendGA4PropertyId && !!trendComparisonDate && savedRevenueScope
     && trendComparisonDate >= outcomeTotals.performanceSummary.currentValueWindow.startDate
     && trendFinancialComparisonFetched && resolveCompatibleTrendFinancialDaily({
       snapshot: trendFinancialComparison?.previous, campaignId: String(campaignId), comparisonDate: trendComparisonDate,
@@ -209,10 +209,10 @@ export default function TrendAnalysis() {
       currentValueWindow: outcomeTotals.performanceSummary.currentValueWindow,
     })?.inputs?.revenue?.available !== true;
   const { data: savedRevenueHistory, isFetched: savedRevenueFetched, error: savedRevenueError, refetch: retrySavedRevenue } = useQuery<any>({
-    queryKey: ["/api/campaigns", campaignId, "trend-saved-revenue", trendGA4PropertyId, trendComparisonDate],
+    queryKey: ["/api/campaigns", campaignId, "trend-saved-revenue", trendGA4PropertyId, trendComparisonDate, savedImportedRevenue],
     enabled: savedRevenueEnabled,
     queryFn: async () => {
-      const response = await fetch(`/api/campaigns/${campaignId}/ga4-to-date?propertyId=${encodeURIComponent(trendGA4PropertyId)}&insightsScope=1&readOnly=1&financialHistory=1&endDate=${trendComparisonDate}`);
+      const response = await fetch(`/api/campaigns/${campaignId}/ga4-to-date?propertyId=${encodeURIComponent(trendGA4PropertyId)}&insightsScope=1&readOnly=1&financialHistory=1${savedImportedRevenue ? "&includeImportedRevenue=1" : ""}&endDate=${trendComparisonDate}`);
       const data = await response.json().catch(() => null);
       if (!response.ok || data?.success !== true || data.validationReadOnly !== true
         || data.propertyId !== trendGA4PropertyId || data.endDate !== trendComparisonDate

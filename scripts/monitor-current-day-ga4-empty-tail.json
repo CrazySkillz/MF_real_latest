@@ -1,5 +1,5 @@
 {
-  "expectedCommit": "69324b5bfd47b59763d81ff140761006a832cd20",
+  "expectedCommit": "52eb7501ade668f417be841b184664474bad1e13",
   "files": [
     {
       "path": "client/src/components/AddRevenueWizardModal.tsx",
@@ -24,7 +24,7 @@
     {
       "path": "client/src/pages/campaign-performance.tsx",
       "before": "f620db9a84a73f8cf6f2405db1b1842f386b880312118c1eaf1d34fb79ca038e",
-      "after": "465d07bf830c662b229bab3a9cb3545c7d8c89e5a66b4acb7bcdaf5e7d9cbafd"
+      "after": "39935ae217d9bad96ed71812baff85f2412f42325c2ac396f45f717464aad1e8"
     },
     {
       "path": "client/src/pages/campaigns.tsx",

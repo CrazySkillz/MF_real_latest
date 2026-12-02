@@ -84,6 +84,29 @@ export function validateExecutiveTrajectoryResponse(data: any, outcome: any, cam
   return data;
 }
 
+export function validateExecutiveTargetConsistency(data: any, outcome: any, campaign: any) {
+  const targets = [...data.kpiProgress.map((row: any) => ({ ...row, value: row.current })),
+    ...data.benchmarkComparison.map((row: any) => ({ ...row, value: row.yours }))];
+  const sources = outcome.performanceSummary.sources.filter((source: any) => source.connected === true && source.category !== "financial");
+  // GA4-only goals and totals share the campaign's imported scope. Never substitute
+  // a multi-platform aggregate for a platform-scoped target assessment.
+  if (!targets.length || sources.length !== 1 || sources[0].id !== "ga4") return data;
+  const basis = data.ga4TargetWindow, window = outcome.performanceSummary.currentValueWindow;
+  if (!basis || basis.currency !== campaign.currency || basis.campaignFilter !== (campaign.ga4CampaignFilter || null)
+    || ["startDate", "endDate", "reportingTimeZone"].some(key => basis[key] !== window[key])) {
+    throw new Error("Executive Summary targets do not match the current reporting window");
+  }
+  for (const row of targets) {
+    const metric = outcome.performanceSummary.totals[row.metricKey === "engagement_rate" ? "engagementRate" : row.metricKey];
+    const difference = Math.abs(Number(row.value) - Number(metric?.value));
+    if (metric?.available !== true || !executiveNumber(metric.value)
+      || (["users", "sessions", "conversions", "clicks", "impressions"].includes(row.metricKey) ? difference !== 0 : difference >= 0.005)) {
+      throw new Error("Executive Summary targets do not match the current saved values");
+    }
+  }
+  return data;
+}
+
 function formatExecutiveCurrency(amount: number, currencyCode: unknown, showCents: boolean = false): string {
   const normalizedCurrency = String(currencyCode || "").trim().toUpperCase();
   if (!/^[A-Z]{3}$/.test(normalizedCurrency)) return "Unavailable";
@@ -115,21 +138,6 @@ export default function ExecutiveSummary() {
   });
   const executiveScope = JSON.stringify([campaignId, campaign?.currency, campaign?.reportingTimeZone, campaign?.ga4CampaignFilter]);
 
-  const { data: latestSummary, isLoading: summaryLoading, isFetching: summaryFetching, error: summaryError, refetch: retrySummary } = useQuery<any>({
-    queryKey: ["/api/campaigns", campaignId, "executive-summary", "live", executiveScope],
-    enabled: !!campaignId && campaign?.id === campaignId,
-    queryFn: async () => {
-      const resp = await fetch(`/api/campaigns/${campaignId}/executive-summary`);
-      if (!resp.ok) throw Object.assign(new Error("Unable to load Executive Summary"), { status: resp.status });
-      return validateExecutiveSummaryResponse(await resp.json(), String(campaignId));
-    },
-    refetchOnMount: "always",
-    refetchOnWindowFocus: true,
-    refetchInterval: 60000,
-    refetchIntervalInBackground: false,
-    staleTime: 0,
-  });
-
   const executiveOutcomeDateRange = "90days";
   const { data: latestTotals, dataUpdatedAt: outcomeTotalsUpdatedAt, isLoading: outcomeTotalsLoading, isFetching: totalsFetching, error: outcomeTotalsError, refetch: retryTotals } = useQuery<any>({
     queryKey: [`/api/campaigns/${campaignId}/outcome-totals`, executiveOutcomeDateRange, "live", "executive-summary", executiveScope],
@@ -139,6 +147,21 @@ export default function ExecutiveSummary() {
       const resp = await fetch(url, { credentials: "include" });
       if (!resp.ok) throw Object.assign(new Error(`Executive Summary outcome totals request failed (${resp.status})`), { status: resp.status });
       return validateExecutiveOutcomeResponse(await resp.json(), campaign);
+    },
+    refetchOnMount: "always",
+    refetchOnWindowFocus: true,
+    refetchInterval: 60000,
+    refetchIntervalInBackground: false,
+    staleTime: 0,
+  });
+
+  const { data: latestSummary, isLoading: summaryLoading, isFetching: summaryFetching, error: summaryError, refetch: retrySummary } = useQuery<any>({
+    queryKey: ["/api/campaigns", campaignId, "executive-summary", "live", executiveScope, outcomeTotalsUpdatedAt],
+    enabled: !!latestTotals && campaign?.id === campaignId,
+    queryFn: async () => {
+      const resp = await fetch(`/api/campaigns/${campaignId}/executive-summary`);
+      if (!resp.ok) throw Object.assign(new Error("Unable to load Executive Summary"), { status: resp.status });
+      return validateExecutiveTargetConsistency(validateExecutiveSummaryResponse(await resp.json(), String(campaignId)), latestTotals, campaign);
     },
     refetchOnMount: "always",
     refetchOnWindowFocus: true,

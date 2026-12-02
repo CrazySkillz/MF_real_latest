@@ -11,8 +11,8 @@ import path from "node:path";
 
 const page = readFileSync("client/src/pages/executive-summary.tsx", "utf8");
 const validators = page.slice(page.indexOf("const executiveNumber"), page.indexOf("function formatExecutiveCurrency")).replaceAll("export function", "function");
-const { validateExecutiveSummaryResponse, validateExecutiveOutcomeResponse, validateExecutiveTrajectoryResponse } = new Function("validateFinancialAnalysisResponse",
-  ts.transpileModule(`${validators}; return { validateExecutiveSummaryResponse, validateExecutiveOutcomeResponse, validateExecutiveTrajectoryResponse };`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText)(validateFinancialAnalysisResponse);
+const { validateExecutiveSummaryResponse, validateExecutiveOutcomeResponse, validateExecutiveTrajectoryResponse, validateExecutiveTargetConsistency } = new Function("validateFinancialAnalysisResponse",
+  ts.transpileModule(`${validators}; return { validateExecutiveSummaryResponse, validateExecutiveOutcomeResponse, validateExecutiveTrajectoryResponse, validateExecutiveTargetConsistency };`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText)(validateFinancialAnalysisResponse);
 
 function fixture() {
   const campaign = { id: "campaign", ownerId: "owner", clientId: "client", name: "Campaign", currency: "EUR", reportingTimeZone: "Europe/London", ga4CampaignFilter: '["coffee_bags","served_here"]' };
@@ -28,6 +28,49 @@ function fixture() {
   const trajectory: any = { success: true, campaignId: campaign.id, reportingDate: window.endDate, comparisonDate: "2026-11-25", available: true, trajectory: "stable", trendPercentage: 0, reason: null, source: "financial_daily_fallback", basis: { currency: "EUR", currentValueWindow: { ...window }, revenue: { ...totals.revenue } } };
   return { campaign, outcome, summary, trajectory };
 }
+
+function withTargets(f = fixture()) {
+  f.summary.ga4TargetWindow = { startDate: "2025-11-20", endDate: "2026-12-02", reportingTimeZone: "Europe/London", currency: "EUR", campaignFilter: f.campaign.ga4CampaignFilter };
+  f.summary.kpiProgress = [{ kpiId: "revenue", name: "Revenue", metricKey: "revenue", current: 40.5, target: 70, unit: "EUR" }];
+  f.summary.benchmarkComparison = [{ metric: "Conversions", metricKey: "conversions", yours: 1, benchmark: 3, unit: "count" }];
+  for (const kind of ["kpis", "benchmarks"]) f.summary.targetCoverage[kind] = { configured: 1, evaluated: 1, unavailable: 0, readFailed: false };
+  return f;
+}
+
+describe("Executive target/total coherence", () => {
+  it("preserves aligned goals and values, including zero and rounding", () => {
+    const f = withTargets(), before = structuredClone(f);
+    expect(validateExecutiveTargetConsistency(f.summary, f.outcome, f.campaign)).toBe(f.summary);
+    expect(f).toEqual(before);
+    f.summary.benchmarkComparison[0].yours = f.outcome.performanceSummary.totals.conversions.value = 0;
+    f.summary.kpiProgress[0].current = 40.50001;
+    expect(validateExecutiveTargetConsistency(f.summary, f.outcome, f.campaign)).toBe(f.summary);
+  });
+  it.each(["revenue", "conversions", "missing-window", "startDate", "endDate", "currency", "reportingTimeZone", "campaignFilter", "unavailable"])("rejects stale or incompatible %s", issue => {
+    const f = withTargets();
+    if (issue === "revenue") f.outcome.performanceSummary.totals.revenue.value = 81;
+    else if (issue === "conversions") f.summary.benchmarkComparison[0].yours = 0;
+    else if (issue === "missing-window") delete f.summary.ga4TargetWindow;
+    else if (issue === "unavailable") f.outcome.performanceSummary.totals.revenue.available = false;
+    else f.summary.ga4TargetWindow[issue] = "different";
+    expect(() => validateExecutiveTargetConsistency(f.summary, f.outcome, f.campaign)).toThrow();
+  });
+  it("accepts aligned imported revenue and native percentage targets", () => {
+    const f = withTargets(); f.outcome.performanceSummary.totals.revenue.value = f.summary.kpiProgress[0].current = 50.5;
+    f.summary.kpiProgress.push({ kpiId: "rate", name: "Engagement", metricKey: "engagement_rate", current: 72.18, target: 80, unit: "%" });
+    expect(validateExecutiveTargetConsistency(f.summary, f.outcome, f.campaign)).toBe(f.summary);
+  });
+  it("does not round away a mismatched conversion count", () => {
+    const f = withTargets(); f.summary.benchmarkComparison[0].yours = 1.001;
+    expect(() => validateExecutiveTargetConsistency(f.summary, f.outcome, f.campaign)).toThrow();
+  });
+  it("does not replace platform targets with mixed-source totals or change empty-target behavior", () => {
+    const empty = fixture(); expect(validateExecutiveTargetConsistency(empty.summary, empty.outcome, empty.campaign)).toBe(empty.summary);
+    const f = withTargets(); f.outcome.performanceSummary.sources.push({ id: "linkedin", connected: true, category: "paid_media" });
+    f.outcome.performanceSummary.totals.revenue.value = 500;
+    expect(validateExecutiveTargetConsistency(f.summary, f.outcome, f.campaign)).toBe(f.summary);
+  });
+});
 
 describe("Executive Summary response boundaries", () => {
   it("preserves valid metrics, native rates and empty target states", () => {
@@ -143,9 +186,9 @@ it("keeps coherent desktop results through request ordering, outages, retry and 
   await new Promise<void>(r => server.listen(0, "127.0.0.1", r));
   const origin = `http://127.0.0.1:${(server.address() as any).port}`, browser = await chromium.launch({ headless: true });
   try {
-    for (const mode of ["normal", "campaign-last", "summary-last", "totals-last", "trajectory-last", "campaign-error", "summary-error", "totals-error", "trajectory-error", "campaign-403", "campaign-404", "refetch-campaign", "refetch-summary", "refetch-totals", "refetch-trajectory", "same-day", "new-day", "access-lost", "invalid-values"]) {
+    for (const mode of ["normal", "campaign-last", "summary-last", "totals-last", "trajectory-last", "campaign-error", "summary-error", "totals-error", "trajectory-error", "campaign-403", "campaign-404", "refetch-campaign", "refetch-summary", "refetch-totals", "refetch-trajectory", "same-day", "new-day", "access-lost", "invalid-values", "target-same-day", "target-new-day"]) {
       const context = await browser.newContext({ viewport: { width: 1486, height: 1100 }, serviceWorkers: "block" }), page = await context.newPage(), errors: string[] = [];
-      const f = fixture(); let phase = "initial", releaseTrajectory: (() => void) | undefined;
+      const f = mode.startsWith("target-") ? withTargets() : fixture(); let phase = "initial", releaseTrajectory: (() => void) | undefined;
       page.setDefaultTimeout(5000); page.on("pageerror", e => errors.push(e.message));
       await page.route("**/*", async route => {
         const u = new URL(route.request().url()); if (u.origin !== origin) return route.abort(); if (!u.pathname.startsWith("/api/")) return route.continue();
@@ -157,6 +200,12 @@ it("keeps coherent desktop results through request ordering, outages, retry and 
         if (type === "campaign" && mode === "campaign-404") status = 404;
         if (phase === "initial" && mode === `${type}-last`) await new Promise(r => setTimeout(r, 120));
         if (phase === "initial" && mode === "invalid-values" && type === "totals") data.performanceSummary.totals.revenue.value = null;
+        if (phase !== "initial" && mode.startsWith("target-")) {
+          const nextDay = mode === "target-new-day";
+          if (type === "totals") { data.performanceSummary.totals.revenue.value = 81; data.financialInputs.revenue[0].value = 81; if (nextDay) data.performanceSummary.currentValueWindow.endDate = data.performanceSummary.currentValueWindow.dataThroughDate = data.financialInputs.revenue[0].endDate = "2026-12-03"; }
+          if (type === "trajectory") { data.trajectory = "accelerating"; data.trendPercentage = 100; data.basis.revenue.value = 81; if (nextDay) { data.reportingDate = data.basis.currentValueWindow.endDate = data.basis.currentValueWindow.dataThroughDate = "2026-12-03"; data.comparisonDate = "2026-11-26"; } }
+          if (type === "summary" && phase === "recovered") { data.kpiProgress[0].current = 81; if (nextDay) data.ga4TargetWindow.endDate = "2026-12-03"; }
+        }
         if (phase === "updated" && ["same-day", "new-day"].includes(mode)) {
           if (type === "totals") { data.performanceSummary.totals.revenue.value = 81; data.financialInputs.revenue[0].value = 81; if (mode === "new-day") { data.performanceSummary.currentValueWindow.endDate = data.performanceSummary.currentValueWindow.dataThroughDate = "2026-12-03"; data.financialInputs.revenue[0].endDate = "2026-12-03"; } }
           if (type === "trajectory") { await new Promise<void>(r => { releaseTrajectory = r; }); data.trajectory = "accelerating"; data.trendPercentage = 100; data.basis.revenue.value = 81; if (mode === "new-day") { data.reportingDate = data.basis.currentValueWindow.endDate = data.basis.currentValueWindow.dataThroughDate = "2026-12-03"; data.comparisonDate = "2026-11-26"; } }
@@ -173,6 +222,13 @@ it("keeps coherent desktop results through request ordering, outages, retry and 
         await waitText(mode.includes("404") ? "Campaign Not Found" : "Executive Summary Access Unavailable"); expect(await text()).not.toContain("€40.50");
       } else {
         await waitText("€40.50"); expect(await text()).toContain("stable (0.0%)");
+        if (mode.startsWith("target-")) {
+          phase = "updated"; await page.evaluate(() => (window as any).q.invalidateQueries());
+          await waitText("Could not update Executive Summary"); expect(await text()).toContain("€40.50"); expect(await text()).not.toContain("€81.00");
+          phase = "recovered"; await page.getByRole("button", { name: "Retry", exact: true }).click(); await waitText("€81.00");
+          expect(await text()).toContain("No KPI Exceptions"); expect(await text()).not.toContain("Below Target");
+          expect(await text()).toContain("Benchmarks Needing Attention"); expect(await text()).not.toContain("Could not update Executive Summary");
+        }
         if (mode.startsWith("refetch-") || mode === "access-lost") {
           phase = "failed"; await page.evaluate(() => (window as any).q.invalidateQueries());
           if (mode === "access-lost") { await waitText("Executive Summary Access Unavailable"); expect(await text()).not.toContain("€40.50"); }

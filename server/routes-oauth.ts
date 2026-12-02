@@ -32316,6 +32316,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       let ga4Metrics: any = { sessions: null, conversions: null, bounceRate: null, pageviews: null, users: null, revenue: null };
       let ga4LastUpdate: string | null = null;
       let hasGA4Connection = false;
+      let ga4TargetWindow: any = null;
 
       try {
         const ga4Connections = await storage.getGA4Connections(id);
@@ -32327,6 +32328,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
           const reportingWindow = getGA4KPIReportingWindow(campaign.reportingTimeZone, undefined, now, activeGA4Connection.importStartDate);
           const ga4Start = periodParam === "all" ? reportingWindow.startDate : (startDate > reportingWindow.startDate ? startDate : reportingWindow.startDate);
           const ga4End = reportingWindow.endDate;
+          ga4TargetWindow = { startDate: ga4Start, endDate: ga4End,
+            reportingTimeZone: reportingWindow.reportingTimeZone, currency: campaign.currency,
+            campaignFilter: campaign.ga4CampaignFilter || null };
           // Saved daily facts share the primary property's configured scope and completed-day window.
           // Do not mix a live rolling provider total with these cumulative rows.
           const ga4Daily = await storage.getGA4DailyMetrics(id, primaryPropertyId, ga4Start, ga4End);
@@ -32916,6 +32920,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         kpiProgress,
         benchmarkComparison,
         targetCoverage,
+        ga4TargetWindow,
         dataFreshness: {
           linkedinLastUpdate,
           metaLastUpdate,

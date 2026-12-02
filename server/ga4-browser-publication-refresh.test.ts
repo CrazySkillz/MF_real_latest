@@ -26,6 +26,7 @@ async function statusRoute(overrides: Record<string, any> = {}, query: any = {})
   const storage = {
     getGA4Connection: vi.fn(async () => ({ campaignId: "a", propertyId: "123", isActive: true, method: "access_token" })),
     getGA4PublicationVersion: vi.fn(async () => "v1"),
+    getCompletedGA4InitialImportState: vi.fn(async () => null),
     getExecutiveSummaryDailyComparisonData: vi.fn(async () => ({ current: { notes: "ga4_aligned_refresh_v1:2026-10-17:2026-10-18T12:10:00.000Z" } })),
   };
   const bindings = {
@@ -127,6 +128,38 @@ describe("GA4 lightweight publication status", () => {
     const { response } = await statusRoute({ parseGA4AlignedRefreshMarker: () => null });
     expect(response.body.publicationToken).toBeNull();
   });
+  it("recognizes a verified initial import without granting scheduled-report publication", async () => {
+    const readImport = vi.fn(async () => ({ reportingDate: "2026-10-17", completedAt: "2026-10-18T12:10:00.000Z" }));
+    const { response } = await statusRoute({ parseGA4AlignedRefreshMarker: () => null, storage: {
+      getGA4Connection: async () => ({ campaignId: "a", method: "service_account" }),
+      getGA4PublicationVersion: async () => "initial-v1",
+      getExecutiveSummaryDailyComparisonData: async () => ({ current: null }),
+      getCompletedGA4InitialImportState: readImport,
+    } });
+    expect(response.statusCode).toBe(200);
+    expect(response.body).toMatchObject({ refreshStatus: "current", publicationToken: null, nextCheckAt: "2026-10-18T18:00:00.000Z" });
+    expect(readImport).toHaveBeenCalledWith("a", "2026-10-17");
+  });
+  it.each(["old import", "newer failure", "running", "version changed", "read failure"])("keeps initial-import safeguards for %s", async issue => {
+    const getVersion = vi.fn().mockResolvedValueOnce("v1").mockResolvedValueOnce(issue === "version changed" ? "v2" : "v1");
+    const { response } = await statusRoute({ parseGA4AlignedRefreshMarker: () => null,
+      getGA4DailyRefreshAttempt: () => issue === "newer failure" || issue === "running" ? { reportingDate: "2026-10-17", status: issue === "running" ? "running" : "failed", startedAt: "2026-10-18T12:15:00Z", finishedAt: issue === "running" ? null : "2026-10-18T12:16:00Z" } : null,
+      storage: {
+        getGA4Connection: async () => ({ campaignId: "a", method: "service_account" }),
+        getGA4PublicationVersion: getVersion,
+        getExecutiveSummaryDailyComparisonData: async () => ({ current: null }),
+        getCompletedGA4InitialImportState: async () => {
+          if (issue === "read failure") throw new Error("saved import unavailable");
+          return { reportingDate: "2026-10-17", completedAt: issue === "old import" ? "2026-10-18T11:00:00Z" : "2026-10-18T12:10:00Z" };
+        },
+      },
+    });
+    if (issue === "read failure") expect(response.statusCode).toBe(500);
+    else {
+      expect(response.body.refreshStatus).toBe(issue === "newer failure" ? "failed" : issue === "running" ? "running" : "delayed");
+      expect(response.body.publicationToken).toBeNull();
+    }
+  });
   it("rejects a receipt read across a concurrent publication", async () => {
     const { response } = await statusRoute({ storage: {
       getGA4Connection: async () => ({ campaignId: "a", method: "access_token" }),
@@ -169,6 +202,7 @@ describe("GA4 lightweight publication status", () => {
     const { response } = await statusRoute({ storage: {
       getGA4Connection: async () => ({ campaignId: "a", method: "access_token" }), getGA4PublicationVersion: async () => "v1",
       getExecutiveSummaryDailyComparisonData: async () => ({ current: { notes } }),
+      getCompletedGA4InitialImportState: async () => null,
     } });
     expect(response.body.publicationToken).toBeNull();
   });

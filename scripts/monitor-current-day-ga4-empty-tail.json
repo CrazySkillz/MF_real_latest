@@ -1,5 +1,5 @@
 {
-  "expectedCommit": "515e6eb67508e8111f0aa2ae4b29721a9adfc71b",
+  "expectedCommit": "332cb9a0902d51aeca91c3ac0b3c15ba90dd8b01",
   "files": [
     {
       "path": "client/src/components/AddRevenueWizardModal.tsx",
@@ -49,7 +49,7 @@
     {
       "path": "client/src/pages/ga4-metrics.tsx",
       "before": "88c671da80aee74bb37aeec5cec11a4280c1240bf4bb14dd644b691f37ada83f",
-      "after": "0953ebdb72f92d3f00a95d8aae579f616dcf731ccb88114f576a2295e1f15e94"
+      "after": "3c749781313204505b8f63151715d5a35d940669dedee157befb4f9252cbbe5c"
     },
     {
       "path": "client/src/pages/reports.tsx",
@@ -164,7 +164,7 @@
     {
       "path": "shared/ga4-kpi-consumer-state.ts",
       "before": "16bc7ad7800ac9dbce85903452def997f8c7b186db1f193bf89c8590f9da6e32",
-      "after": "c71227d6aa99376ace05c4fabf07e9c5c779c1d43d00e1e8495be53ad986e087"
+      "after": "8013a973cb36f832f0a806cde992a5657583ae592c78cef80e082c808ae000db"
     },
     {
       "path": "shared/ga4-kpi-live-value.ts",
@@ -249,7 +249,7 @@
     {
       "path": "server/storage.ts",
       "before": "37c95feaec64ffe933cad258c82b84e137646152f64a36ef3267cd5e45e3a4f1",
-      "after": "84312b7a6bbdfee12b3cb9a2f85aba9cf56d7d71a83ea4e4d3eddd134152d2d8"
+      "after": "79119b71f5a60c64fc5286595ddba9ef751cfbaecd6ae2706a1fcfa56b2dd4ec"
     },
     {
       "path": "server/utils/shopify-provider.ts",

@@ -1,5 +1,5 @@
 {
-  "expectedCommit": "fd6c57853ed8670b35f65f2b034b8cd0423a8e4b",
+  "expectedCommit": "6c36c832c09e3cf1fc7c34f10500904688c13383",
   "files": [
     {
       "path": "client/src/components/AddRevenueWizardModal.tsx",
@@ -19,7 +19,7 @@
     {
       "path": "client/src/lib/trend-analysis-cumulative.ts",
       "before": "011daff1a987c394db00db4f5e9962af0d0a80f2019c7ea56d6254bd21c587f6",
-      "after": "24052ef37db8a127b9d6fb346ceacb4707405d6433b2fa797e8e10acfa5ec390"
+      "after": "f0fdca5f4d027376bb10038429dbc0a36cd2beee15420ad0f7aabce7d8d383d2"
     },
     {
       "path": "client/src/pages/campaign-performance.tsx",
@@ -59,7 +59,7 @@
     {
       "path": "client/src/pages/trend-analysis.tsx",
       "before": "0c463465ae5a277d47902b8c29218e5fe640eb730be28fcef38943ea7bdfcdf9",
-      "after": "3112359296c265de137f235e1dccdf1e755dcbc6648abdf0c12acb12b3cfd5a5"
+      "after": "f063f1b2db9ec915d7fb89e5385f2d6b7d37a9573dc9b33ed4c8052a82ad10d5"
     },
     {
       "path": "server/analytics.ts",
@@ -104,7 +104,7 @@
     {
       "path": "server/routes-oauth.ts",
       "before": "0e143baad7f24581a5fd9e6136f683bf558aae37a5dd0d6d6ef047ed6d6c520e",
-      "after": "081470b7f2f7618ff9acc61e48598709cffa6d716d2bdac304a2034a6916fad6"
+      "after": "e596ecec8429cc72e3b5129e338b7b385b09ca179ce3706286e6f041246480bc"
     },
     {
       "path": "server/scheduler.ts",
@@ -119,7 +119,7 @@
     {
       "path": "server/utils/executive-summary-daily-snapshot.ts",
       "before": "f44e3eca4b77c0a732034c1bb7df0cacd17d1390ebbaedfbeb5e4a346c973a0a",
-      "after": "ee997cbe7f14aa6e3bc19c0c57dd14a4bc642d07cf64e61cb49dc5169addff96"
+      "after": "6e1fa1db9af280f03a7cfe603d41a5ed204dd5dd939424f30e92b37bd7d317c3"
     },
     {
       "path": "server/utils/financial-daily-comparison.ts",
@@ -249,7 +249,7 @@
     {
       "path": "server/storage.ts",
       "before": "37c95feaec64ffe933cad258c82b84e137646152f64a36ef3267cd5e45e3a4f1",
-      "after": "0d9b0e4422a730f3843f682ce8a86cfc65f34ae68133867279603d116bf4407f"
+      "after": "5f9351280b0dfda9d46a0d42f3b28cca59ba927fcddf191cef2c9b26e9fe1a21"
     },
     {
       "path": "server/utils/shopify-provider.ts",

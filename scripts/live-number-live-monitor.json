@@ -4,7 +4,7 @@
   "credentialsEnvironmentPrefix": "LIVE_NUMBER_",
   "application": {
     "baseUrl": "https://app.mimosaas.app",
-    "expectedCommit": "332cb9a0902d51aeca91c3ac0b3c15ba90dd8b01",
+    "expectedCommit": "4e48e6a54b7a80e80e84d8799740411f6b73338d",
     "comparisonRateDefinition": "ga4_session_key_event_rate",
     "usersDefinition": "ga4_totalUsers_distinct_v1",
     "reportingMode": "current_day"

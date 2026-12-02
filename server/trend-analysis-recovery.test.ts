@@ -21,6 +21,23 @@ const history = () => ({ success: true, validationReadOnly: true, propertyId: "p
   historyBasis: { endDate: "2026-12-01", revenue: 40.5 } });
 
 describe("Trend saved revenue compatibility", () => {
+  it("combines the exact saved native and HubSpot baselines while preserving current totals", () => {
+    const current: any = args(), saved: any = history();
+    current.outcomeTotals.financialInputs.revenue[0].value = 211.25;
+    current.outcomeTotals.financialInputs.revenue.push({ id: "hubspot", campaignId: "campaign", currency: "EUR", currencyVerified: true,
+      scopeMode: "source_to_date", startDate: "1900-01-01", endDate: "2026-12-01", value: 200 });
+    current.outcomeTotals.performanceSummary.totals.revenue.value = 411.25;
+    saved.totals.revenue = 112.7; saved.importedRevenue = 0;
+    Object.assign(saved.historyBasis, { revenue: 211.25, importedRevenue: 200, revenueSourceIds: ["hubspot"] });
+    const before = structuredClone(current);
+    expect(resolveSavedTrendNativeRevenue(saved, current)).toBe(112.7);
+    expect(formatTrendComparison({ current: 411.25, previous: 112.7, comparisonDate: current.comparisonDate, kind: "currency", currency: "EUR" })?.value).toBe("+€298.55 (+264.9%)");
+    expect(current).toEqual(before);
+    for (const change of [
+      (s: any) => delete s.importedRevenue, (s: any) => s.importedRevenue = "0", (s: any) => s.historyBasis.importedRevenue = 201,
+      (s: any) => s.historyBasis.importedRevenue = NaN, (s: any) => s.historyBasis.revenueSourceIds = ["other"],
+    ]) { const invalid = structuredClone(saved); change(invalid); expect(resolveSavedTrendNativeRevenue(invalid, current)).toBeNull(); }
+  });
   it.each([0, 40.5, -12.5])("uses verified saved revenue %s without requiring a materialized comparison snapshot", value => {
     expect(resolveSavedTrendNativeRevenue({ ...history(), totals: { revenue: value } }, args())).toBe(value);
   });

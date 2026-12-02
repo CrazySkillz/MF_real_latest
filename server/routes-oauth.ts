@@ -10137,10 +10137,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
               saved.windowStart !== startDateUsed || saved.windowEnd !== endDateUsed || currencyCode !== campaignCurrency ||
               !isGA4FinancialTotalsCandidate(totals)) {
             if (validationReadOnly && requestedEndDate && req.query.financialHistory === '1') {
-              const history = await storage.getGA4HistoricalFinancialTotals(campaignId, String(connection.propertyId), startDateUsed, endDateUsed, campaign);
+              const history = await storage.getGA4HistoricalFinancialTotals(campaignId, String(connection.propertyId), startDateUsed, endDateUsed, campaign, req.query.includeImportedRevenue === '1');
               if (history) return res.json({ success: true, propertyId: String(connection.propertyId), startDate: startDateUsed, endDate: endDateUsed,
                 revenueMetric: 'totalRevenue', currencyCode: campaignCurrency, totals: { revenue: history.revenue, conversions: history.conversions },
-                historyBasis: history.historyBasis, validationReadOnly: true });
+                historyBasis: history.historyBasis, ...(history.importedRevenue !== undefined ? { importedRevenue: history.importedRevenue } : {}), validationReadOnly: true });
             }
             return res.status(503).json({ success: false, error: "Saved GA4 financial inputs are not available for this reporting window." });
           }
@@ -31477,6 +31477,25 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!snapshots.previous && current?.totals.revenue.available) {
         const activeRevenueSources = await storage.getRevenueSources(campaignId, "ga4").catch(() => null);
         const campaign = (req as any)._campaign;
+        if (Array.isArray(activeRevenueSources) && activeRevenueSources.length > 0) {
+          const history = await storage.getGA4HistoricalFinancialTotals(campaignId, current.ga4PropertyId,
+            current.currentValueWindow.startDate, comparisonDate, campaign, true);
+          const mainSources = current.sourceSignature.filter(id => !/^(revenue|spend)_source:/.test(id));
+          if (history?.importedRevenue !== undefined && history.historyBasis.endDate === reportingDate
+            && current.currency === campaign.currency && current.ga4CampaignFilter === String(campaign.ga4CampaignFilter || '').trim()
+            && current.currentValueWindow.reportingTimeZone === campaign.reportingTimeZone
+            && mainSources.length === 1 && mainSources[0].startsWith('ga4:web_analytics:')
+            && JSON.stringify(current.sourceSignature.filter(id => id.startsWith('revenue_source:')).sort()) === JSON.stringify(history.historyBasis.revenueSourceSignature)
+            && Math.abs(history.historyBasis.revenue + Number(history.historyBasis.importedRevenue) - current.totals.revenue.value) < 0.005) {
+            const previous = { ...current, reportingDate: comparisonDate,
+              currentValueWindow: { ...current.currentValueWindow, endDate: comparisonDate, dataThroughDate: comparisonDate,
+                ...(current.currentValueWindow.nativeDataThroughDate ? { nativeDataThroughDate: comparisonDate } : {}) },
+              totals: { ...current.totals, revenue: { ...current.totals.revenue, value: history.revenue + history.importedRevenue } } };
+            const fallback = evaluateExecutiveSummaryTrajectory(snapshots.current,
+              { ...snapshots.current, campaignId, reportingDate: comparisonDate, metrics: { executiveSummaryDaily: previous } } as any);
+            if (fallback.available) trajectory = { ...fallback, source: 'dated_revenue_history' };
+          }
+        }
         if (Array.isArray(activeRevenueSources) && activeRevenueSources.length === 0
           && current.currency === campaign.currency && current.ga4CampaignFilter === String(campaign.ga4CampaignFilter || "").trim()
           && current.currentValueWindow.reportingTimeZone === campaign.reportingTimeZone) {

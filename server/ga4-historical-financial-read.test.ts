@@ -1,10 +1,14 @@
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
-import { and, eq, gte, lte, getTableName } from "drizzle-orm";
+import { and, eq, gte, lte, inArray, or, isNull, getTableName } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
-import { campaigns, ga4Connections, ga4OverviewSnapshots, ga4DailyMetrics } from "../shared/schema";
+import { campaigns, ga4Connections, ga4OverviewSnapshots, ga4DailyMetrics, revenueSources, revenueRecords, metricSnapshots, financialDailySnapshotInputSchema } from "../shared/schema";
+import { ga4RefreshWork } from "../shared/schema";
+import { assertGa4RevenueCurrencyIntegrity, assertGa4RevenueMaterializationComplete, selectRevenueRecordTotal } from "./utils/revenue-record-total";
+import { buildExecutiveSummaryFinancialSourceIdentity, formatFinancialSourceIdentity } from "./utils/executive-summary-daily-snapshot";
 import { normalizeGA4InsightsDailyMetricValues } from "../shared/ga4-insights";
 import { parseGA4FinancialNumber } from "../shared/ga4-financial-source";
 import { datedNativeRevenueResponsesCompatible } from "../client/src/lib/performance-financial-source-dates";
@@ -13,7 +17,7 @@ const source = readFileSync("server/storage.ts", "utf8");
 const ast = ts.createSourceFile("storage.ts", source, ts.ScriptTarget.Latest, true);
 const declaration = ast.statements.find(n => ts.isClassDeclaration(n) && n.name?.text === "DatabaseStorage") as ts.ClassDeclaration;
 const method = declaration.members.find(n => n.name?.getText(ast) === "getGA4HistoricalFinancialTotals")!.getText(ast);
-const factory = ts.transpileModule(`return new class { ${method} readGA4PublicationVersion = publication; };`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+const factory = ts.transpileModule(`return new class { ${method} readGA4PublicationVersion = publication; readGA4RevenuePublication = revenuePublication; readGA4RefreshWorkScope = workScope; };`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 const fixture = () => {
   const campaign: any = { id: "campaign", ownerId: "owner", clientId: "client", currency: "EUR", ga4CampaignFilter: '["coffee_bags","served_here"]', reportingTimeZone: "Europe/London" };
   const connection: any = { id: "connection", campaignId: "campaign", propertyId: "123", importStartDate: "2026-11-20", connectedAt: "2026-11-20T08:00:00Z", method: "service_account", isPrimary: true, isActive: true };
@@ -27,10 +31,12 @@ const fixture = () => {
   const daily: any[] = Array.from({ length: 12 }, (_, i) => ({ campaignId: "campaign", propertyId: "123", date: new Date(Date.UTC(2026, 10, 20 + i)).toISOString().slice(0, 10),
     sessions: 1, users: 1, pageviews: 1, engagedSessions: 1, engagementRate: 1, revenue: i === 0 ? "40.50" : "0", conversions: i === 0 ? 1 : 0,
     revenueMetric: i === 0 ? "totalRevenue" : null, isSimulated: false }));
-  return { campaign, connection, saved, daily, expected: structuredClone(campaign), version: "completed-publication", busy: false };
+  return { campaign, connection, saved, daily, expected: structuredClone(campaign), version: "completed-publication", busy: false,
+    sources: [] as any[], records: [] as any[], financial: null as any, receipt: {} as any, work: { scopeHash: "scope" } as any, currentScope: { scopeHash: "scope" } as any };
 };
-async function run(f = fixture(), endDate = "2026-11-24", startDate = "2026-11-20") {
-  const queries: any[] = [], records: Record<string, any[]> = { campaigns: f.campaign ? [f.campaign] : [], ga4_connections: f.connection ? [f.connection] : [], ga4_overview_snapshots: f.saved ? [f.saved] : [], ga4_daily_metrics: f.daily };
+async function run(f = fixture(), endDate = "2026-11-24", startDate = "2026-11-20", includeImportedRevenue = false) {
+  const queries: any[] = [], records: Record<string, any[]> = { campaigns: f.campaign ? [f.campaign] : [], ga4_connections: f.connection ? [f.connection] : [], ga4_overview_snapshots: f.saved ? [f.saved] : [], ga4_daily_metrics: f.daily,
+    revenue_sources: f.sources, revenue_records: f.records, metric_snapshots: f.financial ? [f.financial] : [], ga4_refresh_work: f.work ? [f.work] : [] };
   const tx = { select: () => ({ from: (table: any) => {
     const name = getTableName(table), rows = records[name];
     return { where: (where: any) => { queries.push({ table: name, ...new PgDialect().sqlToQuery(where) }); return {
@@ -39,9 +45,13 @@ async function run(f = fixture(), endDate = "2026-11-24", startDate = "2026-11-2
   } }) };
   const db = { transaction: vi.fn(async (fn: any) => fn(tx)) };
   const publication = vi.fn(async () => { if (f.busy) throw new Error("GA4_REFRESH_PUBLICATION_BUSY"); return f.version; });
-  const bindings = { db, publication, campaigns, ga4Connections, ga4OverviewSnapshots, ga4DailyMetrics, and, eq, gte, lte, createHash, normalizeGA4InsightsDailyMetricValues, parseGA4FinancialNumber };
+  const bindings = { db, publication, campaigns, ga4Connections, ga4OverviewSnapshots, ga4DailyMetrics, and, eq, gte, lte, inArray, or, isNull, createHash, normalizeGA4InsightsDailyMetricValues, parseGA4FinancialNumber,
+    revenueSources, revenueRecords, metricSnapshots, ga4RefreshWork, financialDailySnapshotInputSchema, assertGa4RevenueCurrencyIntegrity, assertGa4RevenueMaterializationComplete,
+    buildExecutiveSummaryFinancialSourceIdentity, formatFinancialSourceIdentity, isDeepStrictEqual,
+    selectMaterializedRevenueTotal: (aggregate: number, attributed: number, hasAggregate: boolean) => selectRevenueRecordTotal({ aggregate, attributed, hasAggregate }),
+    revenuePublication: async () => f.receipt, workScope: async () => f.currentScope, getGA4ReportingWindowMode: () => "initial_import_to_latest_available_day" };
   const storage = new Function(...Object.keys(bindings), factory)(...Object.values(bindings));
-  const result = await storage.getGA4HistoricalFinancialTotals("campaign", "123", startDate, endDate, f.expected);
+  const result = await storage.getGA4HistoricalFinancialTotals("campaign", "123", startDate, endDate, f.expected, includeImportedRevenue);
   return { result, db, queries, publication };
 }
 
@@ -102,6 +112,51 @@ describe("saved native financial history", () => {
   it.each([null, undefined, "", "  ", "NaN", Infinity, {}, true])("rejects malformed financial values %s", async value => {
     for (const key of ["revenue", "conversions"]) { const f = fixture(); f.daily[0][key] = value; expect((await run(f)).result).toBeNull(); }
   });
+});
+
+describe("saved HubSpot comparison history", () => {
+  const imported = () => {
+    const f = fixture();
+    f.sources = [{ id: "hubspot", campaignId: "campaign", isActive: true, sourceType: "hubspot", currency: "EUR", mappingConfig: JSON.stringify({ dateField: "closedate", dailyMaterialization: "selected_date_field_v1" }) }];
+    f.records = [{ revenueSourceId: "hubspot", campaignId: "campaign", date: "2026-12-01", revenue: "200", currency: "EUR", subCampaignUrn: null }];
+    f.receipt = { version: 1, reportingDate: "2026-12-01", sources: { hubspot: "hash" }, pipelineSources: { hubspot: "config" }, pendingSourceIds: [] };
+    f.financial = { campaignId: "campaign", reportingDate: "2026-12-01", metrics: { revenuePublication: { ...structuredClone(f.receipt), workId: "work" }, financialDaily: {
+      version: "financial_daily_snapshot_v1", currency: "EUR", currentValueWindow: { mode: "initial_import_to_latest_available_day", startDate: "2026-11-20", endDate: "2026-12-01", dataThroughDate: "2026-12-01", reportingTimeZone: "Europe/London" },
+      inputs: { revenue: { value: "240.50", available: true, sources: ["ga4", "revenue-source:hubspot"] }, spend: { value: null, available: false, sources: [] }, conversions: { value: 1, available: true, sources: ["ga4"] } },
+    } } };
+    return f;
+  };
+  const read = (f = imported(), date = "2026-11-24") => run(f, date, "2026-11-20", true);
+  it("includes only revenue dated through the comparison cutoff without changing native totals or stored rows", async () => {
+    const f = imported(), before = structuredClone(f), { result, db, queries } = await read(f);
+    expect(result).toMatchObject({ revenue: 40.5, importedRevenue: 0, historyBasis: { revenue: 40.5, importedRevenue: 200, revenueSourceIds: ["hubspot"] } });
+    expect(result.historyBasis.revenueSourceSignature).toEqual([formatFinancialSourceIdentity("revenue_source", buildExecutiveSummaryFinancialSourceIdentity(f.sources[0]))]);
+    expect(f).toEqual(before); expect(db.transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: "repeatable read", accessMode: "read only" });
+    expect(queries.find(q => q.table === "revenue_records").params).toEqual(["campaign", "hubspot", "1900-01-01", "2026-12-01"]);
+    f.records[0].date = "2026-11-24"; expect((await read(f)).result.importedRevenue).toBe(200);
+  });
+  it.each([0, -20.5, 200])("preserves verified signed/zero imported revenue %s and aggregate precedence", async value => {
+    const f = imported(); f.records[0].date = "2026-11-24"; f.records[0].revenue = String(value);
+    f.records.push({ ...f.records[0], subCampaignUrn: "attribution", revenue: "999" });
+    f.financial.metrics.financialDaily.inputs.revenue.value = (40.5 + value).toFixed(2);
+    expect((await read(f)).result.importedRevenue).toBe(value);
+  });
+  it.each([
+    ["missing source rows", (f: any) => f.records = []], ["unsupported source", (f: any) => f.sources[0].sourceType = "manual"],
+    ["missing date mapping", (f: any) => f.sources[0].mappingConfig = "{}"], ["foreign source", (f: any) => f.sources[0].campaignId = "other"],
+    ["legacy undated records", (f: any) => f.sources[0].mappingConfig = '{"dateField":"closedate"}'],
+    ["wrong source currency", (f: any) => f.sources[0].currency = "USD"], ["foreign record", (f: any) => f.records[0].campaignId = "other"],
+    ["wrong record currency", (f: any) => f.records[0].currency = "USD"], ["invalid date", (f: any) => f.records[0].date = "invalid"],
+    ["invalid amount", (f: any) => f.records[0].revenue = null], ["incomplete native history", (f: any) => f.daily.pop()],
+    ["missing financial publication", (f: any) => f.financial = null], ["unreconciled total", (f: any) => f.financial.metrics.financialDaily.inputs.revenue.value = "999"],
+    ["wrong financial source", (f: any) => f.financial.metrics.financialDaily.inputs.revenue.sources = ["ga4", "other"]],
+    ["changed records", (f: any) => f.receipt.sources.hubspot = "changed"], ["changed configuration", (f: any) => f.receipt.pipelineSources.hubspot = "changed"],
+    ["pending source", (f: any) => f.financial.metrics.revenuePublication.pendingSourceIds = ["hubspot"]],
+    ["missing completion", (f: any) => f.work = null], ["changed work scope", (f: any) => f.currentScope.scopeHash = "other"],
+    ["invalidated work", (f: any) => f.work.scopeHash = "invalidated:scope"],
+    ["wrong window mode", (f: any) => f.financial.metrics.financialDaily.currentValueWindow.mode = "initial_import_to_latest_completed_day"],
+    ["short native coverage", (f: any) => f.financial.metrics.financialDaily.currentValueWindow.nativeDataThroughDate = "2026-11-24"],
+  ])("fails closed for %s", async (_label, change) => { const f = imported(); (change as Function)(f); expect((await read(f)).result).toBeNull(); });
 });
 
 describe("historical revenue publication compatibility", () => {

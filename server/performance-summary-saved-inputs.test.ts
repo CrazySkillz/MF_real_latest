@@ -308,16 +308,24 @@ const runRevenue = async (options: { endDate?: string; readOnly?: string; saved?
   const ga4Service = { getTotalsWithRevenue: vi.fn(async () => ({ totals, currencyCode: "EUR" })), refreshAccessToken: vi.fn() };
   const response: any = { statusCode: 200, setHeader: vi.fn(), status(code: number) { this.statusCode = code; return this; }, json(body: any) { this.body = body; return this; } };
   const execute = compile(`return (${handler!.getText(routes)});`, { storage, ga4Service, ensureCampaignAccess: async () => options.denied ? null : ({ currency: "EUR", ga4CampaignFilter: options.filter ?? '["promo"]', reportingTimeZone: "Europe/Amsterdam" }), parseGA4CampaignFilter: JSON.parse, isNoRevenueFilter: () => false, getReportingDateWindow: () => ({ dataThroughDate: "2026-11-18" }), normalizePropertyIdForMock: (x: string) => x.replace(/^properties\//, ""), isYesopMockProperty: () => false, isSupportedGA4ConnectionMethod: () => true, resolveGA4ImportToDateWindow: (startDate: string) => ({ startDate }), isGA4FinancialTotalsCandidate, assertGA4InsightsFinancialCurrencyScope: () => {} });
-  await execute({ params: { id: "campaign" }, query: { propertyId: "123", readOnly: options.readOnly ?? "1", endDate: options.endDate ?? "2026-11-18", financialHistory: options.financialHistory } }, response);
+  await execute({ params: { id: "campaign" }, query: { propertyId: "123", readOnly: options.readOnly ?? "1", endDate: options.endDate ?? "2026-11-18", financialHistory: options.financialHistory, includeImportedRevenue: options.includeImportedRevenue } }, response);
   return { response, storage, ga4Service };
 };
 describe("Performance Summary saved-only GA4 reads", () => {
+  it("returns opt-in imported history separately without changing the native revenue field", async () => {
+    const history = { revenue: 112.7, conversions: 2, importedRevenue: 0, historyBasis: { endDate: "2026-11-18", revenue: 211.25, importedRevenue: 200, revenueSourceIds: ["hubspot"] } };
+    const result = await runRevenue({ endDate: "2026-11-11", financialHistory: "1", includeImportedRevenue: "1", history });
+    expect(result.response.body).toMatchObject({ totals: { revenue: 112.7, conversions: 2 }, importedRevenue: 0, historyBasis: history.historyBasis, validationReadOnly: true });
+    expect(result.storage.getGA4HistoricalFinancialTotals).toHaveBeenCalledWith("campaign", "123", "2026-09-04", "2026-11-11", expect.any(Object), true);
+    expect(result.ga4Service.getTotalsWithRevenue).not.toHaveBeenCalled();
+    expect(result.storage.updateGA4ConnectionTokens).not.toHaveBeenCalled();
+  });
   it("recovers only an explicitly requested historical financial read, without provider calls or writes", async () => {
     const history = { revenue: 40.5, conversions: 1, historyBasis: { endDate: "2026-11-18", revenue: 40.5 } };
     const result = await runRevenue({ endDate: "2026-11-11", financialHistory: "1", history });
     expect(result.response.statusCode).toBe(200);
     expect(result.response.body).toMatchObject({ startDate: "2026-09-04", endDate: "2026-11-11", totals: { revenue: 40.5, conversions: 1 }, historyBasis: history.historyBasis, validationReadOnly: true });
-    expect(result.storage.getGA4HistoricalFinancialTotals).toHaveBeenCalledWith("campaign", "123", "2026-09-04", "2026-11-11", expect.objectContaining({ currency: "EUR" }));
+    expect(result.storage.getGA4HistoricalFinancialTotals).toHaveBeenCalledWith("campaign", "123", "2026-09-04", "2026-11-11", expect.objectContaining({ currency: "EUR" }), false);
     expect(result.ga4Service.getTotalsWithRevenue).not.toHaveBeenCalled();
     expect(result.storage.updateGA4ConnectionTokens).not.toHaveBeenCalled();
     for (const options of [{}, { endDate: "2026-11-11" }, { denied: true, financialHistory: "1" }, { financialHistory: "1" }]) {

@@ -1,5 +1,5 @@
 {
-  "expectedCommit": "ca7dae6cc94d6b2f80688e499ac09dfd0c4b564f",
+  "expectedCommit": "fd6c57853ed8670b35f65f2b034b8cd0423a8e4b",
   "files": [
     {
       "path": "client/src/components/AddRevenueWizardModal.tsx",
@@ -44,7 +44,7 @@
     {
       "path": "client/src/pages/ga4-ad-comparison.tsx",
       "before": "d7ddacff87f5f2496891cb14dea26d42586d4a9597b855cf0be0690cb05a6159",
-      "after": "f38cda77e09990680b8f3983196659d832d8c58a5c1676d1ba7b0526497cc6eb"
+      "after": "047e91290a7d3274d0bd29e4600d09f23e8929c95ee57e0f879a55536b2424f6"
     },
     {
       "path": "client/src/pages/ga4-metrics.tsx",

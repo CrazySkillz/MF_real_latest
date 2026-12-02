@@ -13535,3 +13535,26 @@ index 9d7689e3..9662b857 100644
            attempt, now,
          });
          return res.json({
+
+diff --git a/client/src/pages/ga4-ad-comparison.tsx b/client/src/pages/ga4-ad-comparison.tsx
+index b8dee27b..25577f3f 100644
+--- a/client/src/pages/ga4-ad-comparison.tsx
++++ b/client/src/pages/ga4-ad-comparison.tsx
+@@ -350,7 +350,7 @@ function GA4AdComparison({
+           <CardHeader className="pb-2">
+             <CardTitle className="text-lg">Revenue Breakdown</CardTitle>
+             <CardDescription>
+-              GA4 revenue uses the property imported dates. Imported sources show confirmed values through the latest completed day.
++              GA4 revenue uses the property imported dates. Imported sources show confirmed values through the saved financial reporting date.
+             </CardDescription>
+           </CardHeader>
+           <CardContent>
+@@ -365,7 +365,7 @@ function GA4AdComparison({
+         <CardHeader className="pb-2">
+           <CardTitle className="text-lg">Revenue Breakdown</CardTitle>
+           <CardDescription>
+-            {nativeCampaignRevenueRows ? `GA4 revenue by campaign: ${comparisonStartDate} → ${comparisonEndDate}.` : "GA4 revenue uses the property imported dates."} Imported sources show confirmed values through the latest completed day.
++            {nativeCampaignRevenueRows ? `GA4 revenue by campaign: ${comparisonStartDate} → ${comparisonEndDate}.` : "GA4 revenue uses the property imported dates."} Imported sources show confirmed values through the saved financial reporting date.
+           </CardDescription>
+         </CardHeader>
+         <CardContent>

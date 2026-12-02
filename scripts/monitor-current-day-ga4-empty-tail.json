@@ -1,5 +1,5 @@
 {
-  "expectedCommit": "52eb7501ade668f417be841b184664474bad1e13",
+  "expectedCommit": "7ff36753e1c0ffc299b985651ae76e4eb8f6a1e8",
   "files": [
     {
       "path": "client/src/components/AddRevenueWizardModal.tsx",
@@ -34,7 +34,7 @@
     {
       "path": "client/src/pages/executive-summary.tsx",
       "before": "13f37b1505c2cd4df65278d461eb0e2db5c57b135a787a4a5e4abe2bbc06a710",
-      "after": "1e821e5f2fa37ff60d9a384d3e1b6b541919b0eeda5f0daacdbbfa9613536a86"
+      "after": "f4740515130cbe28d4af6c71a1f46d4023583a28793d8af2e149a609e8ae4a7e"
     },
     {
       "path": "client/src/pages/financial-analysis.tsx",
@@ -104,7 +104,7 @@
     {
       "path": "server/routes-oauth.ts",
       "before": "0e143baad7f24581a5fd9e6136f683bf558aae37a5dd0d6d6ef047ed6d6c520e",
-      "after": "25d04845463a220a3e48dd5c72f3a07c3753453c6ca3d76c5de61dee4cf790e6"
+      "after": "05f65747bc094916f3389be4e3740a4fd4581104b658712a3dbb041fd9f95d41"
     },
     {
       "path": "server/scheduler.ts",

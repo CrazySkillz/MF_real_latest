@@ -9,7 +9,7 @@ import { buildTrendAnalysisAggregate } from "./utils/trend-analysis-aggregate";
 import { buildPerformanceSummaryAggregate } from "./utils/performance-summary-aggregate";
 import { resolveCampaignCumulativeFinancials } from "./utils/campaign-cumulative-financials";
 import { getInternalGA4RefreshWriteInput, isInternalAutoRefreshRequest } from "./internal-request-auth";
-import { evaluateExecutiveSummaryTrajectory, buildExecutiveSummaryDailySnapshotInput, buildExecutiveSummaryFinancialSourceIdentity, hasRefreshedGA4RowsForExecutiveSummarySnapshot } from "./utils/executive-summary-daily-snapshot";
+import { evaluateExecutiveSummaryTrajectory, buildExecutiveSummaryDailySnapshotInput, buildExecutiveSummaryFinancialSourceIdentity, hasRefreshedGA4RowsForExecutiveSummarySnapshot, parseExecutiveSummaryDailySnapshot } from "./utils/executive-summary-daily-snapshot";
 
 const source = readFileSync("server/routes-oauth.ts", "utf8");
 const file = ts.createSourceFile("routes-oauth.ts", source, ts.ScriptTarget.Latest, true);
@@ -53,7 +53,7 @@ describe("published GA4 readers", () => {
       normalizePropertyIdForMock: (id: string) => id.replace("properties/", ""), isYesopMockProperty: (id: string) => id === "yesop", isSupportedGA4ConnectionMethod: () => true,
       getReportingDateWindow, getGA4ReportingWindowMode, resolveGA4ImportToDateWindow, isGA4FinancialTotalsCandidate, selectGA4FinancialTotalsSource, financialDailySnapshotInputSchema,
       assertGA4InsightsFinancialCurrencyScope: () => {}, getDateRangeBounds: () => ({ startDate: "2026-07-19", endDate: "2026-10-16" }),
-      getGA4DistinctUsers, summarizeGA4TrafficRows, resolveCampaignCumulativeFinancials, observeFinancialDailySnapshotReadiness: vi.fn(),
+      getGA4DistinctUsers, summarizeGA4TrafficRows, resolveCampaignCumulativeFinancials, parseExecutiveSummaryDailySnapshot, observeFinancialDailySnapshotReadiness: vi.fn(),
       getShopifyRevenueSourceFreshness: () => undefined,
       buildLinkedInPlatformSourceForAggregate: async () => ({ linkedIn: { connected: false }, linkedInSpend: 0 }),
       buildGoogleAdsPlatformSourceForAggregate: async () => ({ googleAds: { connected: false }, googleAdsSpend: 0 }),

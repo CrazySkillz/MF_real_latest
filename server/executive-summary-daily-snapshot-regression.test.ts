@@ -39,8 +39,11 @@ describe("Executive Summary daily snapshot wiring", () => {
     expect(routes).toContain("evaluateExecutiveSummaryTrajectory(snapshots.current, snapshots.previous, snapshots.revenueHistory)");
     expect(routes).toContain('storage.getRevenueSources(campaignId, "ga4")');
     expect(routes).toContain("activeRevenueSources.length === 0");
-    expect(routes).toContain("resolveFinancialDailyComparisonPrevious({");
-    expect(routes).toContain("evaluateExecutiveSummaryTrajectoryFromFinancialDaily(snapshots.current, financialHistory)");
+    const trajectory = routes.slice(routes.indexOf('app.get("/api/campaigns/:id/executive-summary/trajectory"'), routes.indexOf('app.get("/api/campaigns/:id/financial-daily-snapshot"'));
+    expect(trajectory).toContain("storage.getGA4HistoricalFinancialTotals(");
+    expect(trajectory).toContain("historyBasis.endDate === reportingDate");
+    expect(trajectory).not.toContain("resolveFinancialDailyComparisonPrevious(");
+    expect(trajectory).toContain("evaluateExecutiveSummaryTrajectoryFromFinancialDaily(snapshots.current,");
   });
 
   it("captures the same canonical aggregate automatically without external authentication", () => {

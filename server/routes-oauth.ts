@@ -72,7 +72,7 @@ import { GA4_OVERVIEW_LEGACY_IMPORT_START_DATE, getReportingDateWindow as getCom
 import { classifyKpiBandWithPolicy, computeBenchmarkThresholdResult, isLowerIsBetterKpi, resolveKpiThresholdPolicy } from "@shared/kpi-math";
 import { getCampaignMetricTotals, refreshCampaignCurrentValuesForCampaign } from "./utils/campaign-current-values";
 import { resolveAlertCurrentValueForDecision } from "./utils/ga4-alert-current-value";
-import { buildExecutiveSummaryDailySnapshotInput, buildExecutiveSummaryFinancialSourceIdentity, evaluateExecutiveSummaryTrajectory, evaluateExecutiveSummaryTrajectoryFromFinancialDaily, hasRefreshedGA4RowsForExecutiveSummarySnapshot } from "./utils/executive-summary-daily-snapshot";
+import { buildExecutiveSummaryDailySnapshotInput, buildExecutiveSummaryFinancialSourceIdentity, evaluateExecutiveSummaryTrajectory, evaluateExecutiveSummaryTrajectoryFromFinancialDaily, hasRefreshedGA4RowsForExecutiveSummarySnapshot, parseExecutiveSummaryDailySnapshot } from "./utils/executive-summary-daily-snapshot";
 import { isAlertDecisionBreached } from "./utils/alert-decision";
 import { HUBSPOT_PAGINATION_ERROR_CODE, MAX_HUBSPOT_PAGES, hubspotPaginationError, nextHubspotPageCursor, validateHubspotSearchPage } from "./utils/hubspot-pagination";
 import { resolveHubspotRevenueCurrency } from "./utils/hubspot-currency";
@@ -31467,22 +31467,38 @@ export async function registerRoutes(app: Express): Promise<Server> {
       comparison.setUTCDate(comparison.getUTCDate() - 7);
       const comparisonDate = comparison.toISOString().slice(0, 10);
       const snapshots = await storage.getExecutiveSummaryDailyComparisonData(campaignId, reportingDate, comparisonDate);
+      const current = parseExecutiveSummaryDailySnapshot(snapshots.current);
       let trajectory: ReturnType<typeof evaluateExecutiveSummaryTrajectory> | ReturnType<typeof evaluateExecutiveSummaryTrajectoryFromFinancialDaily> = evaluateExecutiveSummaryTrajectory(snapshots.current, snapshots.previous, snapshots.revenueHistory);
-      if (!snapshots.previous && snapshots.current) {
+      if (!snapshots.previous && current?.totals.revenue.available) {
         const activeRevenueSources = await storage.getRevenueSources(campaignId, "ga4").catch(() => null);
-        if (Array.isArray(activeRevenueSources) && activeRevenueSources.length === 0) {
-          const financialHistory = await resolveFinancialDailyComparisonPrevious({
-            campaignId,
-            reportingDate: comparisonDate,
-          });
-          const fallback = evaluateExecutiveSummaryTrajectoryFromFinancialDaily(snapshots.current, financialHistory);
-          if (fallback.available) trajectory = fallback;
+        const campaign = (req as any)._campaign;
+        if (Array.isArray(activeRevenueSources) && activeRevenueSources.length === 0
+          && current.currency === campaign.currency && current.ga4CampaignFilter === String(campaign.ga4CampaignFilter || "").trim()
+          && current.currentValueWindow.reportingTimeZone === campaign.reportingTimeZone) {
+          // Reuse the complete, scoped, publication-reconciled history reader; never fetch a provider or sum a partial window.
+          const history = await storage.getGA4HistoricalFinancialTotals(campaignId, current.ga4PropertyId,
+            current.currentValueWindow.startDate, comparisonDate, campaign);
+          if (history?.historyBasis.endDate === reportingDate && Math.abs(history.historyBasis.revenue - current.totals.revenue.value) < 0.005) {
+            const previousFinancial = resolveCampaignCumulativeFinancials({ campaignId, currency: current.currency,
+              performanceSummary: { campaignId, version: current.performanceSummaryVersion,
+                currentValueWindow: { ...current.currentValueWindow, endDate: comparisonDate, dataThroughDate: comparisonDate,
+                  ...(current.currentValueWindow.nativeDataThroughDate ? { nativeDataThroughDate: comparisonDate } : {}) },
+                totals: { revenue: { value: history.revenue, available: true, sources: ["ga4"] },
+                  conversions: { value: history.conversions, available: true, sources: ["ga4"] },
+                  spend: { value: null, available: false, sources: [] } } },
+              nativeRevenue: history.revenue, importedRevenue: 0 }).snapshot;
+            const fallback = evaluateExecutiveSummaryTrajectoryFromFinancialDaily(snapshots.current,
+              { ...snapshots.current, campaignId, reportingDate: comparisonDate, metrics: { financialDaily: previousFinancial } } as any);
+            if (fallback.available) trajectory = fallback;
+          }
         }
       }
       res.json({
         success: true,
+        campaignId,
         reportingDate,
         comparisonDate,
+        basis: current ? { currency: current.currency, currentValueWindow: current.currentValueWindow, revenue: current.totals.revenue } : null,
         ...trajectory,
       });
     } catch (error) {

@@ -1,6 +1,9 @@
 import { formatConversionCredit, formatRoasRatio } from "@shared/metric-math";
 import { useParams } from "wouter";
 import { useQuery } from "@tanstack/react-query";
+import { useRef } from "react";
+import { Button } from "@/components/ui/button";
+import { validateFinancialAnalysisResponse } from "@/lib/financial-executive-actions";
 import { Briefcase, TrendingUp, TrendingDown, Target, Users, DollarSign, Award, AlertTriangle, CheckCircle, Zap, Eye, BarChart3, Clock, ArrowUpRight, ArrowDownRight, Brain, Activity, ChevronDown, Percent } from "lucide-react";
 import Navigation from "@/components/layout/navigation";
 import Sidebar from "@/components/layout/sidebar";
@@ -10,6 +13,76 @@ import { Progress } from "@/components/ui/progress";
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, AreaChart, Area, BarChart, Bar } from "recharts";
 import { format } from "date-fns";
 import { classifyKpiBandWithPolicy, computeAttainmentFillPct, computeAttainmentPct, computeBenchmarkThresholdResult, isLowerIsBetterKpi, resolveKpiThresholdPolicy } from "@shared/kpi-math";
+
+const executiveNumber = (value: unknown) => (typeof value === "number" || typeof value === "string"
+  && /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value.trim())) && Number.isFinite(Number(value));
+
+export function validateExecutiveSummaryResponse(data: any, campaignId: string) {
+  const invalid = () => { throw new Error("Executive Summary inputs could not be verified"); };
+  if (data?.campaign?.id !== campaignId || !Array.isArray(data.kpiProgress) || !Array.isArray(data.benchmarkComparison)
+    || !Array.isArray(data.dataFreshness?.warnings)) invalid();
+  for (const [kind, rows] of [["kpis", data.kpiProgress], ["benchmarks", data.benchmarkComparison]] as const) {
+    const coverage = data.targetCoverage?.[kind];
+    if (!coverage || typeof coverage.readFailed !== "boolean" || coverage.evaluated !== rows.length
+      || (coverage.configured === null ? !coverage.readFailed || coverage.unavailable !== null
+        : !Number.isInteger(coverage.configured) || coverage.configured < rows.length
+          || coverage.unavailable !== coverage.configured - rows.length)) invalid();
+    for (const row of rows) {
+      if (!row || typeof row.metricKey !== "string" || !row.metricKey.trim() || typeof row.unit !== "string"
+        || (kind === "kpis" ? typeof row.name !== "string" || typeof row.kpiId !== "string"
+          || !executiveNumber(row.current) || !executiveNumber(row.target) || Number(row.target) <= 0
+          : typeof row.metric !== "string" || !executiveNumber(row.yours)
+            || !executiveNumber(row.benchmark) || Number(row.benchmark) <= 0)) invalid();
+    }
+  }
+  if (data.dataFreshness.warnings.some((warning: any) => !warning || typeof warning.source !== "string"
+    || typeof warning.message !== "string" || !["low", "medium", "high"].includes(warning.severity))) invalid();
+  if (data.health?.trajectory != null && (!["accelerating", "stable", "declining"].includes(data.health.trajectory)
+    || typeof data.health.trendPercentage !== "number" || !Number.isFinite(data.health.trendPercentage))) invalid();
+  return data;
+}
+
+export function validateExecutiveOutcomeResponse(data: any, campaign: any) {
+  validateFinancialAnalysisResponse(data, campaign);
+  const totals = data.performanceSummary.totals;
+  for (const name of ["users", "sessions", "impressions", "clicks", "leads", "engagementRate"]) {
+    const metric = totals[name];
+    if (name === "engagementRate" && metric == null) continue;
+    if (!metric || typeof metric.available !== "boolean" || !Array.isArray(metric.sources) || !Array.isArray(metric.unavailableReasons)
+      || metric.available && (!executiveNumber(metric.value) || Number(metric.value) < 0 || metric.sources.length === 0
+        || (name === "engagementRate" ? Number(metric.value) > 100 : !Number.isInteger(Number(metric.value))))) {
+      throw new Error("Executive Summary metrics could not be verified");
+    }
+  }
+  if (Object.values(totals).some((metric: any) => !metric || !Array.isArray(metric.sources)
+    || metric.sources.some((source: any) => typeof source !== "string") || !Array.isArray(metric.unavailableReasons)
+    || metric.unavailableReasons.some((reason: any) => typeof reason !== "string"))) throw new Error("Invalid Executive Summary metric details");
+  return data;
+}
+
+export function validateExecutiveTrajectoryResponse(data: any, outcome: any, campaign: any) {
+  const summary = outcome.performanceSummary, window = summary.currentValueWindow;
+  const comparison = new Date(`${window.endDate}T00:00:00.000Z`); comparison.setUTCDate(comparison.getUTCDate() - 7);
+  const basis = data?.basis;
+  if (data?.success !== true || data.campaignId !== campaign.id || data.reportingDate !== window.endDate
+    || data.comparisonDate !== comparison.toISOString().slice(0, 10) || typeof data.available !== "boolean"
+    || (data.available ? !["accelerating", "stable", "declining"].includes(data.trajectory)
+      || typeof data.trendPercentage !== "number" || !Number.isFinite(data.trendPercentage)
+      || data.trajectory !== (data.trendPercentage > 10 ? "accelerating" : data.trendPercentage < -10 ? "declining" : "stable")
+      || !basis || data.reason != null
+      : data.trajectory !== null || data.trendPercentage !== null || typeof data.reason !== "string")) {
+    throw new Error("Executive Summary comparison could not be verified");
+  }
+  if (basis && (basis.currency !== String(campaign.currency || "USD").trim().toUpperCase()
+    || ["mode", "startDate", "endDate", "dataThroughDate", "nativeDataThroughDate", "reportingTimeZone"]
+      .some(key => basis.currentValueWindow?.[key] !== window[key])
+    || basis.revenue?.available !== summary.totals.revenue.available
+    || basis.revenue.available && (!executiveNumber(basis.revenue.value)
+      || Math.abs(Number(basis.revenue.value) - Number(summary.totals.revenue.value)) >= 0.005))) {
+    throw new Error("Executive Summary comparison does not match the current totals");
+  }
+  return data;
+}
 
 function formatExecutiveCurrency(amount: number, currencyCode: unknown, showCents: boolean = false): string {
   const normalizedCurrency = String(currencyCode || "").trim().toUpperCase();
@@ -29,18 +102,26 @@ function formatExecutiveCurrency(amount: number, currencyCode: unknown, showCent
 export default function ExecutiveSummary() {
   const { id: campaignId } = useParams();
 
-  const { data: campaign, isLoading: campaignLoading, error: campaignError } = useQuery({
+  const { data: campaign, isLoading: campaignLoading, error: campaignError, refetch: retryCampaign } = useQuery<any>({
     queryKey: ["/api/campaigns", campaignId],
     enabled: !!campaignId,
+    queryFn: async () => {
+      const response = await fetch(`/api/campaigns/${campaignId}`, { credentials: "include" });
+      if (!response.ok) throw Object.assign(new Error("Unable to load campaign"), { status: response.status });
+      const data = await response.json();
+      if (data?.id !== campaignId || typeof data.name !== "string") throw new Error("Campaign response could not be verified");
+      return data;
+    },
   });
+  const executiveScope = JSON.stringify([campaignId, campaign?.currency, campaign?.reportingTimeZone, campaign?.ga4CampaignFilter]);
 
-  const { data: executiveSummary, isLoading: summaryLoading, error: summaryError } = useQuery({
-    queryKey: ["/api/campaigns", campaignId, "executive-summary", "live"],
-    enabled: !!campaignId,
+  const { data: latestSummary, isLoading: summaryLoading, isFetching: summaryFetching, error: summaryError, refetch: retrySummary } = useQuery<any>({
+    queryKey: ["/api/campaigns", campaignId, "executive-summary", "live", executiveScope],
+    enabled: !!campaignId && campaign?.id === campaignId,
     queryFn: async () => {
       const resp = await fetch(`/api/campaigns/${campaignId}/executive-summary`);
-      if (!resp.ok) return null;
-      return resp.json().catch(() => null);
+      if (!resp.ok) throw Object.assign(new Error("Unable to load Executive Summary"), { status: resp.status });
+      return validateExecutiveSummaryResponse(await resp.json(), String(campaignId));
     },
     refetchOnMount: "always",
     refetchOnWindowFocus: true,
@@ -50,14 +131,14 @@ export default function ExecutiveSummary() {
   });
 
   const executiveOutcomeDateRange = "90days";
-  const { data: outcomeTotals, dataUpdatedAt: outcomeTotalsUpdatedAt, isLoading: outcomeTotalsLoading, error: outcomeTotalsError } = useQuery({
-    queryKey: [`/api/campaigns/${campaignId}/outcome-totals`, executiveOutcomeDateRange, "live", "executive-summary"],
-    enabled: !!campaignId,
+  const { data: latestTotals, dataUpdatedAt: outcomeTotalsUpdatedAt, isLoading: outcomeTotalsLoading, isFetching: totalsFetching, error: outcomeTotalsError, refetch: retryTotals } = useQuery<any>({
+    queryKey: [`/api/campaigns/${campaignId}/outcome-totals`, executiveOutcomeDateRange, "live", "executive-summary", executiveScope],
+    enabled: !!campaignId && campaign?.id === campaignId,
     queryFn: async () => {
       const url = `/api/campaigns/${campaignId}/outcome-totals?dateRange=${executiveOutcomeDateRange}&captureExecutiveSnapshot=1&executiveFinancialScope=campaign_to_date`;
       const resp = await fetch(url, { credentials: "include" });
-      if (!resp.ok) throw new Error(`Executive Summary outcome totals request failed (${resp.status})`);
-      return resp.json();
+      if (!resp.ok) throw Object.assign(new Error(`Executive Summary outcome totals request failed (${resp.status})`), { status: resp.status });
+      return validateExecutiveOutcomeResponse(await resp.json(), campaign);
     },
     refetchOnMount: "always",
     refetchOnWindowFocus: true,
@@ -66,23 +147,41 @@ export default function ExecutiveSummary() {
     staleTime: 0,
   });
 
-  const executiveTrajectoryReportingDate = String((outcomeTotals as any)?.performanceSummary?.currentValueWindow?.endDate || "");
-  const { data: executiveTrajectoryData, isLoading: executiveTrajectoryLoading, error: executiveTrajectoryError } = useQuery({
-    queryKey: ["/api/campaigns", campaignId, "executive-summary", "trajectory", executiveTrajectoryReportingDate, outcomeTotalsUpdatedAt],
+  const executiveTrajectoryReportingDate = String(latestTotals?.performanceSummary?.currentValueWindow?.endDate || "");
+  const { data: latestTrajectory, isLoading: executiveTrajectoryLoading, isFetching: trajectoryFetching, error: executiveTrajectoryError, refetch: retryTrajectory } = useQuery<any>({
+    queryKey: ["/api/campaigns", campaignId, "executive-summary", "trajectory", executiveTrajectoryReportingDate, outcomeTotalsUpdatedAt, executiveScope],
     enabled: !!campaignId && /^\d{4}-\d{2}-\d{2}$/.test(executiveTrajectoryReportingDate),
     queryFn: async () => {
       const resp = await fetch(`/api/campaigns/${campaignId}/executive-summary/trajectory?reportingDate=${encodeURIComponent(executiveTrajectoryReportingDate)}`, { credentials: "include" });
-      if (!resp.ok) throw new Error(`Executive Summary trajectory request failed (${resp.status})`);
-      return resp.json();
+      if (!resp.ok) throw Object.assign(new Error(`Executive Summary trajectory request failed (${resp.status})`), { status: resp.status });
+      return validateExecutiveTrajectoryResponse(await resp.json(), latestTotals, campaign);
     },
     refetchOnMount: "always",
     refetchOnWindowFocus: true,
-    placeholderData: (previousData, previousQuery) => previousQuery?.queryKey[1] === campaignId
-      && previousQuery?.queryKey[4] === executiveTrajectoryReportingDate ? previousData : undefined,
     staleTime: 0,
   });
 
-  if (campaignLoading || summaryLoading || outcomeTotalsLoading || (executiveTrajectoryReportingDate && executiveTrajectoryLoading)) {
+  const verifiedView = useRef<{ scope: string; summary: any; totals: any; trajectory: any } | null>(null);
+  const readErrors = [campaignError, summaryError, outcomeTotalsError, executiveTrajectoryError];
+  const readError = readErrors.find(Boolean);
+  const accessLost = readErrors.some((error: any) => [401, 403, 404].includes(error?.status));
+  const reading = summaryFetching || totalsFetching || trajectoryFetching;
+  if (verifiedView.current?.scope !== executiveScope || accessLost) verifiedView.current = null;
+  if (!readError && !reading && campaign?.id === campaignId && latestSummary && latestTotals
+    && (!executiveTrajectoryReportingDate || latestTrajectory)) {
+    verifiedView.current = { scope: executiveScope, summary: latestSummary, totals: latestTotals, trajectory: latestTrajectory };
+  }
+  const view = verifiedView.current;
+  const executiveSummary = view?.summary, outcomeTotals = view?.totals, executiveTrajectoryData = view?.trajectory;
+  const retryExecutiveReads = async () => {
+    const checkedCampaign = await retryCampaign();
+    if (checkedCampaign.error || checkedCampaign.data?.id !== campaignId) return;
+    if (!campaign) return; // Newly enabled queries load after the campaign request succeeds.
+    await Promise.all([retrySummary(), retryTotals()]);
+    if (executiveTrajectoryReportingDate) await retryTrajectory();
+  };
+
+  if (!view && !readError && (campaignLoading || summaryLoading || outcomeTotalsLoading || executiveTrajectoryLoading || reading)) {
     return (
       <div className="min-h-screen bg-background">
         <Navigation />
@@ -103,7 +202,7 @@ export default function ExecutiveSummary() {
     );
   }
 
-  if (campaignError || !campaign || summaryError || !executiveSummary || outcomeTotalsError || !outcomeTotals || executiveTrajectoryError) {
+  if (!view || !campaign) {
     return (
       <div className="min-h-screen bg-background">
         <Navigation />
@@ -112,11 +211,12 @@ export default function ExecutiveSummary() {
           <main className="flex-1 p-8">
             <div className="text-center py-8">
               <h1 className="text-xl font-semibold text-foreground mb-2">
-                {!campaign ? 'Campaign Not Found' : 'Unable to Load Executive Summary'}
+                {(campaignError as any)?.status === 404 ? 'Campaign Not Found' : accessLost ? 'Executive Summary Access Unavailable' : 'Unable to Load Executive Summary'}
               </h1>
               <p className="text-muted-foreground/70">
-                {!campaign ? 'Unable to load campaign data for executive summary.' : 'Executive Summary data could not be loaded safely. Please try again.'}
+                {accessLost ? 'Campaign access is unavailable. Return to your campaigns or sign in again.' : 'Executive Summary data could not be loaded safely. Please try again.'}
               </p>
+              {!accessLost && <Button variant="outline" className="mt-3" onClick={retryExecutiveReads}>Retry</Button>}
             </div>
           </main>
         </div>
@@ -547,6 +647,10 @@ export default function ExecutiveSummary() {
           {/* Executive Summary */}
           <div className="space-y-6">
               <h2 className="text-xl font-semibold text-foreground">Executive Summary</h2>
+              {(readError || reading) && <div role={readError ? "alert" : "status"} className="flex items-center justify-between gap-4 text-sm text-muted-foreground">
+                <span>{readError ? "Could not update Executive Summary. Showing the last verified values." : "Updating Executive Summary. Showing the last verified values."}</span>
+                {readError && <Button variant="outline" onClick={retryExecutiveReads}>Retry</Button>}
+              </div>}
               {/* Campaign Trajectory & Risk */}
               <Card className="mb-6">
                 <CardContent className="p-6">

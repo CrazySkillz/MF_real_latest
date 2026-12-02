@@ -530,9 +530,9 @@ describe("campaign Executive Summary regression guard", () => {
     expect(page.match(/refetchInterval: 60000/g)?.length).toBe(2);
     expect(page.match(/refetchIntervalInBackground: false/g)?.length).toBe(2);
     expect(page.match(/staleTime: 0/g)?.length).toBe(3);
-    expect(page).not.toContain("isFetching");
+    expect(page).toContain("const reading = summaryFetching || totalsFetching || trajectoryFetching;");
     expect(page).toContain("outcomeTotalsLoading");
-    expect(page).toContain("if (campaignLoading || summaryLoading || outcomeTotalsLoading || (executiveTrajectoryReportingDate && executiveTrajectoryLoading)) {");
+    expect(page).toContain("if (!view && !readError && (campaignLoading || summaryLoading || outcomeTotalsLoading || executiveTrajectoryLoading || reading)) {");
     expect(page).not.toContain("demoMode");
     expect(page).not.toContain('params.set("demo", "1")');
     expect(page).not.toContain("Demo Data");

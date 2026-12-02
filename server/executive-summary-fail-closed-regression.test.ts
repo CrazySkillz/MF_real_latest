@@ -8,24 +8,28 @@ describe("Executive Summary request failure guard", () => {
   it("keeps outcome and trajectory transport failures in React Query error state", () => {
     const outcomeStart = page.indexOf("const executiveOutcomeDateRange");
     const trajectoryStart = page.indexOf("const executiveTrajectoryReportingDate");
-    const loadingStart = page.indexOf("if (campaignLoading");
+    const loadingStart = page.indexOf("const verifiedView");
     const outcomeQuery = page.slice(outcomeStart, trajectoryStart);
     const trajectoryQuery = page.slice(trajectoryStart, loadingStart);
 
     expect(outcomeQuery).toContain("error: outcomeTotalsError");
-    expect(outcomeQuery).toContain("if (!resp.ok) throw new Error");
-    expect(outcomeQuery).toContain("return resp.json();");
+    expect(outcomeQuery).toContain("if (!resp.ok) throw Object.assign(new Error");
+    expect(outcomeQuery).toContain("return validateExecutiveOutcomeResponse(await resp.json(), campaign);");
     expect(trajectoryQuery).toContain("error: executiveTrajectoryError");
-    expect(trajectoryQuery).toContain("if (!resp.ok) throw new Error");
-    expect(trajectoryQuery).toContain("return resp.json();");
+    expect(trajectoryQuery).toContain("if (!resp.ok) throw Object.assign(new Error");
+    expect(trajectoryQuery).toContain("return validateExecutiveTrajectoryResponse(await resp.json(), latestTotals, campaign);");
   });
 
-  it("blocks rendering when required outcome or trajectory data fails", () => {
-    const guardStart = page.indexOf("if (campaignError");
+  it("blocks unverified initial rendering and retains only a complete verified view during failures", () => {
+    const guardStart = page.indexOf("const verifiedView");
     const currencyStart = page.indexOf("const executiveCurrency", guardStart);
     const guard = page.slice(guardStart, currencyStart);
 
-    expect(guard).toContain("outcomeTotalsError || !outcomeTotals || executiveTrajectoryError");
+    expect(guard).toContain("const readErrors = [campaignError, summaryError, outcomeTotalsError, executiveTrajectoryError]");
+    expect(guard).toContain("if (!readError && !reading");
+    expect(guard).toContain("if (!view || !campaign)");
+    expect(guard).toContain("|| accessLost) verifiedView.current = null");
+    expect(guard).toContain("onClick={retryExecutiveReads}>Retry</Button>");
     expect(guard).toContain("Executive Summary data could not be loaded safely. Please try again.");
     expect(guard).not.toContain("!executiveTrajectoryData");
   });

@@ -70,10 +70,11 @@ describe("Executive Summary configured target coverage", () => {
 
 describe("Executive Summary history and coverage presentation guards", () => {
   const page = readFileSync("client/src/pages/executive-summary.tsx", "utf8");
-  it("sequences trajectory reads after same-day outcome reads and retains only same-scope placeholder data", () => {
-    expect(page).toContain('"trajectory", executiveTrajectoryReportingDate, outcomeTotalsUpdatedAt]');
-    expect(page).toContain('previousQuery?.queryKey[1] === campaignId');
-    expect(page).toContain('previousQuery?.queryKey[4] === executiveTrajectoryReportingDate ? previousData : undefined');
+  it("sequences trajectory reads after totals and retains a complete verified view", () => {
+    expect(page).toContain('"trajectory", executiveTrajectoryReportingDate, outcomeTotalsUpdatedAt, executiveScope]');
+    expect(page).not.toContain('placeholderData:');
+    expect(page).toContain('verifiedView.current?.scope !== executiveScope || accessLost');
+    expect(page).toContain('!readError && !reading');
   });
   it("keeps incomplete target coverage visible in the aggregate and individual risk rows", () => {
     expect(page).toContain('targetCoverageComplete ? "low" : "incomplete"');

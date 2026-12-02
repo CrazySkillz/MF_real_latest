@@ -27,7 +27,7 @@ import {
 } from "@shared/kpi-math";
 import { getGA4KpiMetricDependencies, resolveGA4KpiMetricIdentity } from "@shared/ga4-kpi-metric-identity";
 import { getGA4PeriodTraffic } from "@shared/ga4-traffic-window";
-import { resolveGA4InsightTargetPeriodCompatibility, resolveGA4KpiConsumerState, type GA4KpiInputState, type GA4KpiListState } from "@shared/ga4-kpi-consumer-state";
+import { isValidGA4TargetList, resolveGA4InsightTargetPeriodCompatibility, resolveGA4KpiConsumerState, type GA4KpiInputState, type GA4KpiListState } from "@shared/ga4-kpi-consumer-state";
 
 interface Campaign {
   id: string;
@@ -107,7 +107,7 @@ export default function CampaignPerformanceSummary() {
       const response = await fetch(`/api/platforms/google_analytics/kpis?campaignId=${encodeURIComponent(String(campaignId))}`);
       if (!response.ok) throw new Error("Failed to fetch GA4 KPIs");
       const data = await response.json();
-      if (!Array.isArray(data) || data.some(item => !item || typeof item !== "object" || typeof item.id !== "string" || !item.id.trim())) throw new Error("Invalid GA4 KPI list response");
+      if (!isValidGA4TargetList(data, String(campaignId), "kpi")) throw new Error("Invalid GA4 KPI list response");
       return data;
     },
     staleTime: 0,
@@ -124,7 +124,7 @@ export default function CampaignPerformanceSummary() {
       const response = await fetch(`/api/platforms/google_analytics/benchmarks?campaignId=${encodeURIComponent(String(campaignId))}`);
       if (!response.ok) throw new Error("Failed to fetch GA4 Benchmarks");
       const data = await response.json();
-      if (!Array.isArray(data) || data.some(item => !item || typeof item !== "object" || typeof item.id !== "string" || !item.id.trim())) throw new Error("Invalid GA4 Benchmark list response");
+      if (!isValidGA4TargetList(data, String(campaignId), "benchmark")) throw new Error("Invalid GA4 Benchmark list response");
       return data;
     },
     staleTime: 0,
@@ -627,6 +627,8 @@ export default function CampaignPerformanceSummary() {
         ? "unavailable"
         : "ready";
   const liveScoringTrafficTotals = performanceGA4SummaryResponse?.overviewTotals || {};
+  const scoringTrafficConversions = typeof liveScoringTrafficTotals.conversions === "number" || typeof liveScoringTrafficTotals.conversions === "string"
+    ? parseScoringNumber(liveScoringTrafficTotals.conversions) : null;
   const scoringTrafficTotals = demoMode
     ? {
         sessions: parseNum(effectiveGA4?.metrics?.sessions),
@@ -639,7 +641,7 @@ export default function CampaignPerformanceSummary() {
     : {
         sessions: Number(liveScoringTrafficTotals.sessions),
         users: liveScoringTrafficTotals.users == null ? Number.NaN : Number(liveScoringTrafficTotals.users),
-        conversions: Number(liveScoringTrafficTotals.conversions),
+        conversions: scoringTrafficConversions !== null && scoringTrafficConversions >= 0 ? scoringTrafficConversions : Number.NaN,
         pageviews: Number(liveScoringTrafficTotals.pageviews),
         engagedSessions: Number(liveScoringTrafficTotals.engagedSessions),
         conversionRate: typeof liveScoringTrafficTotals.conversionRate === "number"

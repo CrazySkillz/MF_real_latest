@@ -1,5 +1,26 @@
 import { resolveGA4KpiMetricIdentity } from "./ga4-kpi-metric-identity";
 
+// Validate the saved list before any identity lookup, scoring or editor renders.
+// Keep valid records unchanged; a bad row must not become an empty/zero target.
+export function isValidGA4TargetList(value: unknown, campaignId: string, kind: "kpi" | "benchmark"): boolean {
+  if (!Array.isArray(value)) return false;
+  const ids = new Set<string>();
+  const numeric = (v: unknown) => (typeof v === "number" || typeof v === "string" && v.trim() !== "") && Number.isFinite(Number(v));
+  return value.every(row => {
+    if (!row || typeof row !== "object" || Array.isArray(row)
+      || row.campaignId !== campaignId || row.platformType !== "google_analytics"
+      || !["id", "name", "unit", "category", "status"].every(key => typeof row[key] === "string" && row[key].trim())
+      || ids.has(row.id) || !numeric(row[kind === "kpi" ? "targetValue" : "benchmarkValue"])) return false;
+    ids.add(row.id);
+    if (!["currentValue", "lastComputedValue", "variance", "alertThreshold"].every(key => row[key] == null || numeric(row[key]))) return false;
+    if (!["metric", "description", "timeframe", "period", "rollingAverage", "priority", "benchmarkType", "sourceType", "metricKey",
+      "source", "industry", "geoLocation", "competitorName", "confidenceLevel", "applyTo", "specificCampaignId", "linkedInCampaignName",
+      "alertCondition", "alertFrequency", "emailRecipients"].every(key => row[key] == null || typeof row[key] === "string")) return false;
+    if (!["alertsEnabled", "emailNotifications", "slackNotifications"].every(key => row[key] == null || typeof row[key] === "boolean")) return false;
+    return row.trackingPeriod == null || Number.isInteger(row.trackingPeriod) && row.trackingPeriod > 0;
+  });
+}
+
 export type GA4KpiInputState = "ready" | "loading" | "updating" | "unavailable" | "stale";
 export type GA4KpiListState = "ready" | "loading" | "failed" | "stale";
 export type GA4KpiConsumerStateCode =

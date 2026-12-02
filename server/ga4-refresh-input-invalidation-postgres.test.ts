@@ -124,6 +124,51 @@ describe.skipIf(!testUrl)("GA4 refresh invalidation on ordinary input edits", ()
       version: await storage.getGA4PublicationVersion("a"),
     };
   }
+  it.each(["KPI", "Benchmark"])("keeps source receipts and values through %s create/edit/delete while rejecting stale derived writers", async kind => {
+    const before = await publishedCampaign();
+    const other = (await pool.query("SELECT * FROM campaigns WHERE id='b'")).rows;
+    const saved = kind === "KPI" ? await storage.createKPI({ ...kpi, currentValue: "40.5" }) : await storage.createBenchmark({ ...benchmark, currentValue: "40.5" });
+    const assertSource = async () => {
+      const work = (await pool.query("SELECT * FROM ga4_refresh_work ORDER BY id")).rows;
+      expect(work).toHaveLength(before.work.length);
+      expect(work.map(({ updated_at, ...row }) => row)).toEqual(before.work.map(({ updated_at, ...row }) => row));
+      expect((await pool.query("SELECT * FROM metric_snapshots ORDER BY campaign_id")).rows).toEqual(before.snapshots);
+      expect((await pool.query("SELECT * FROM campaigns WHERE id='b'")).rows).toEqual(other);
+      expect(await storage.getGA4PublicationVersion("a")).not.toBe(before.version);
+    };
+    await assertSource();
+    await expect(kind === "KPI" ? storage.updateKPI(saved.id, { currentValue: "9", publicationVersion: { campaignId: "a", version: before.version } })
+      : storage.updateBenchmark(saved.id, { currentValue: "9", publicationVersion: { campaignId: "a", version: before.version } })).rejects.toThrow();
+    if (kind === "KPI") {
+      await storage.updateCanonicalGA4KPI(saved.id, { targetValue: "200" }); await assertSource();
+      await storage.updateKPI(saved.id, { description: "Updated goal" }); await assertSource();
+      expect((await storage.getKPI(saved.id))?.currentValue).toBe("40.5");
+      expect(await storage.deleteKPI(saved.id)).toBe(true);
+    } else {
+      await storage.updateBenchmark(saved.id, { benchmarkValue: "200" }); await assertSource();
+      expect((await storage.getBenchmark(saved.id))?.currentValue).toBe("40.5");
+      expect(await storage.deleteBenchmark(saved.id)).toBe(true);
+    }
+    await assertSource();
+  });
+  it("a target edit revokes unfinished output without erasing completed historical receipts", async () => {
+    const before = await publishedCampaign();
+    const pending = (await storage.ensureGA4RefreshWork("a", "owner-a", new Date(), "2026-10-18"))!;
+    const running = (await storage.claimGA4RefreshWork("a", "owner-a", pending.id, 120_000))!;
+    await database.current.insert(schema.metricSnapshots).values({ campaignId: "a", snapshotType: "executive_summary_daily", reportingDate: "2026-10-18", notes: "ga4_aligned_refresh_v1:2026-10-18:2026-10-18T08:00:00Z" });
+    await storage.createBenchmark(benchmark);
+    expect((await pool.query("SELECT * FROM metric_snapshots WHERE reporting_date=$1 ORDER BY campaign_id", [date])).rows).toEqual(before.snapshots);
+    expect((await pool.query("SELECT notes FROM metric_snapshots WHERE reporting_date='2026-10-18'")).rows[0].notes).toBeNull();
+    await expect(accepts({ campaignId: "a", ownerId: "owner-a", reportingDate: "2026-10-18", work: { id: running.id, leaseToken: running.leaseToken } })).rejects.toThrow("GA4_REFRESH_WORK_OWNERSHIP_LOST");
+  });
+  it("target creation does not invent verification for already-invalidated publications", async () => {
+    await publishedCampaign();
+    await pool.query("UPDATE ga4_refresh_work SET scope_hash='invalidated:'||id");
+    await pool.query("UPDATE metric_snapshots SET notes=NULL WHERE campaign_id='a'");
+    await storage.createKPI(kpi);
+    expect((await pool.query("SELECT scope_hash FROM ga4_refresh_work")).rows[0].scope_hash).toMatch(/^invalidated:/);
+    expect((await pool.query("SELECT notes FROM metric_snapshots WHERE campaign_id='a'")).rows[0].notes).toBeNull();
+  });
   it.each([false, true])("preserves the completed publication on a campaign rename (full edit form=%s)", async fullForm => {
     await database.current.update(schema.campaigns).set({ budget: "30000.00", startDate: new Date("2026-09-04T00:00:00Z") });
     const before = await publishedCampaign();

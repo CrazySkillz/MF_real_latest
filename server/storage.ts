@@ -1705,7 +1705,7 @@ export class DatabaseStorage implements IStorage {
 
   // Serialize an ordinary input edit with owned publication. Invalidating the work
   // identity also rejects edit-then-restore; comparing current field values cannot.
-  private async writeGA4RefreshInputChange<T>(campaignId: string | null | undefined | string[], write: (tx: any) => Promise<T>, lockTimeoutMs = 0, revenueChange = false, preserveRevenueWork = true, credentialsOnly?: () => boolean, forceFinancialPublication = false): Promise<T> {
+  private async writeGA4RefreshInputChange<T>(campaignId: string | null | undefined | string[], write: (tx: any) => Promise<T>, lockTimeoutMs = 0, revenueChange = false, preserveRevenueWork = true, credentialsOnly?: () => boolean, forceFinancialPublication = false, targetDefinitionOnly = false): Promise<T> {
     const campaignIds = Array.from(new Set((Array.isArray(campaignId) ? campaignId : [campaignId]).filter((id): id is string => Boolean(id)))).sort();
     return db.transaction(async (tx: any) => {
       if (lockTimeoutMs > 0) await tx.execute(sql`SELECT set_config('lock_timeout', ${`${lockTimeoutMs}ms`}, true)`);
@@ -1725,11 +1725,13 @@ export class DatabaseStorage implements IStorage {
           if (revenueChange || forceFinancialPublication) throw new Error('GA4_REVENUE_PUBLICATION_UNAVAILABLE');
           return result;
         }
-        const unfinished = await tx.select({ campaignId: ga4RefreshWork.campaignId, scope: ga4RefreshWork.scope }).from(ga4RefreshWork)
+        const unfinished = await tx.select({ campaignId: ga4RefreshWork.campaignId, reportingDate: ga4RefreshWork.reportingDate, scope: ga4RefreshWork.scope }).from(ga4RefreshWork)
           .where(and(inArray(ga4RefreshWork.campaignId, campaignIds), ne(ga4RefreshWork.status, 'completed'),
             sql`${ga4RefreshWork.scopeHash} NOT LIKE 'invalidated:%'`));
         const invalidated = await tx.update(ga4RefreshWork).set({
-          scopeHash: sql`'invalidated:' || ${ga4RefreshWork.id}`,
+          // Targets do not change published source facts. Still advance xmin to
+          // reject stale derived writers, and revoke any unfinished owner.
+          scopeHash: targetDefinitionOnly ? sql`CASE WHEN ${ga4RefreshWork.status} = 'completed' THEN ${ga4RefreshWork.scopeHash} ELSE 'invalidated:' || ${ga4RefreshWork.id} END` : sql`'invalidated:' || ${ga4RefreshWork.id}`,
           status: sql`CASE WHEN ${ga4RefreshWork.status} = 'completed' THEN 'completed' ELSE 'pending' END`,
           leaseToken: null, leaseExpiresAt: null, updatedAt: sql`clock_timestamp()`,
         }).where(inArray(ga4RefreshWork.campaignId, campaignIds)).returning({ campaignId: ga4RefreshWork.campaignId });
@@ -1771,9 +1773,11 @@ export class DatabaseStorage implements IStorage {
           if (process.env.GA4_DURABLE_RECOVERY_ENABLED === 'false') throw new Error('GA4_REVENUE_PUBLICATION_UNAVAILABLE');
           await tx.insert(ga4RefreshWork).values({ campaignId: id, dueAt: sql`date_trunc('milliseconds', clock_timestamp())`, reportingDate, ...scope });
         }
-        const changedCampaignIds = invalidated.map((work: any) => work.campaignId).filter((id: string) => !unchangedPublications.has(id));
+        const changedCampaignIds = invalidated.map((work: any) => work.campaignId).filter((id: string) => !unchangedPublications.has(id)
+          && (!targetDefinitionOnly || unfinished.some((work: any) => work.campaignId === id)));
         if (changedCampaignIds.length) await tx.update(metricSnapshots).set({ notes: null }).where(and(
           inArray(metricSnapshots.campaignId, changedCampaignIds), eq(metricSnapshots.snapshotType, "executive_summary_daily"),
+          targetDefinitionOnly ? or(...unfinished.map((work: any) => and(eq(metricSnapshots.campaignId, work.campaignId), eq(metricSnapshots.reportingDate, work.reportingDate)))) : undefined,
           sql`split_part(${metricSnapshots.notes}, ':', 1) IN ('ga4_aligned_refresh_v1', 'ga4_refresh_publication_v1')`,
         ));
       }
@@ -6830,7 +6834,7 @@ export class DatabaseStorage implements IStorage {
       && Boolean(resolveGA4KpiMetricIdentity(kpiData.metric, kpiData.name));
     if (isCanonicalActiveGA4KPI) {
       return createActiveCanonicalGA4KPI(kpiData, {
-        withTransaction: (run) => this.writeGA4RefreshInputChange(campaignId, run),
+        withTransaction: (run) => this.writeGA4RefreshInputChange(campaignId, run, 0, false, true, undefined, false, true),
         lockCampaign: async (tx: any, id) => {
           const rows = await tx.select({ id: campaigns.id }).from(campaigns).where(eq(campaigns.id, id)).for("update");
           return rows.length === 1;
@@ -6857,7 +6861,7 @@ export class DatabaseStorage implements IStorage {
     return kpi;
     };
     return campaignId && ['', 'campaign', 'google_analytics'].includes(String(kpiData.platformType || '').trim().toLowerCase())
-      ? this.writeGA4RefreshInputChange(campaignId, save) : save(db);
+      ? this.writeGA4RefreshInputChange(campaignId, save, 0, false, true, undefined, false, true) : save(db);
   }
 
   async updateKPI(id: string, kpiData: Partial<InsertKPI> & GA4RefreshWriteInput): Promise<KPI | undefined> {
@@ -6881,14 +6885,14 @@ export class DatabaseStorage implements IStorage {
       return this.writeGA4DerivedChange(target.campaignId, kpiData, save);
     }
     return target?.campaignId && changesDefinition && ['', 'campaign', 'google_analytics'].includes(String(target.platformType || '').trim().toLowerCase())
-      ? this.writeGA4RefreshInputChange([target.campaignId, ...(values.campaignId ? [values.campaignId] : [])], save) : save(db);
+      ? this.writeGA4RefreshInputChange([target.campaignId, ...(values.campaignId ? [values.campaignId] : [])], save, 0, false, true, undefined, false, true) : save(db);
   }
 
   async updateCanonicalGA4KPI(id: string, kpiData: Partial<InsertKPI>): Promise<KPI | undefined> {
     const target = await this.getKPI(id);
     if (!target) return undefined;
     return updateCanonicalGA4KPIWithGuard(id, kpiData, {
-      withTransaction: (run) => this.writeGA4RefreshInputChange([...(target.campaignId ? [target.campaignId] : []), ...(kpiData.campaignId ? [kpiData.campaignId] : [])], run),
+      withTransaction: (run) => this.writeGA4RefreshInputChange([...(target.campaignId ? [target.campaignId] : []), ...(kpiData.campaignId ? [kpiData.campaignId] : [])], run, 0, false, true, undefined, false, true),
       getById: async (tx: any, kpiId) => (await tx.select().from(kpis).where(eq(kpis.id, kpiId)).limit(1))[0],
       lockCampaign: async (tx: any, campaignId) => (await tx.select({ id: campaigns.id }).from(campaigns).where(eq(campaigns.id, campaignId)).for("update")).length === 1,
       listCampaignGA4KPIs: (tx: any, campaignId) => tx.select().from(kpis).where(and(eq(kpis.platformType, "google_analytics"), eq(kpis.campaignId, campaignId))),
@@ -6900,7 +6904,7 @@ export class DatabaseStorage implements IStorage {
     try {
       const target = await this.getKPI(id);
       const transaction = target?.campaignId && ['', 'campaign', 'google_analytics'].includes(String(target.platformType || '').trim().toLowerCase())
-        ? this.writeGA4RefreshInputChange.bind(this, target.campaignId) : db.transaction.bind(db);
+        ? (run: (tx: any) => Promise<boolean>) => this.writeGA4RefreshInputChange(target.campaignId, run, 0, false, true, undefined, false, true) : db.transaction.bind(db);
       return await transaction(async (tx: any) => {
         const [existing] = await tx.select({ id: kpis.id, campaignId: kpis.campaignId })
           .from(kpis)
@@ -7155,7 +7159,7 @@ export class DatabaseStorage implements IStorage {
     return benchmark;
     };
     return benchmarkData.campaignId && ['', 'campaign', 'google_analytics'].includes(String(benchmarkData.platformType || '').trim().toLowerCase())
-      ? this.writeGA4RefreshInputChange(benchmarkData.campaignId, save) : save(db);
+      ? this.writeGA4RefreshInputChange(benchmarkData.campaignId, save, 0, false, true, undefined, false, true) : save(db);
   }
 
   async updateBenchmark(id: string, updateData: Partial<InsertBenchmark> & GA4RefreshWriteInput): Promise<Benchmark | undefined> {
@@ -7179,13 +7183,13 @@ export class DatabaseStorage implements IStorage {
       return this.writeGA4DerivedChange(target.campaignId, updateData, save);
     }
     return target?.campaignId && changesDefinition && ['', 'campaign', 'google_analytics'].includes(String(target.platformType || '').trim().toLowerCase())
-      ? this.writeGA4RefreshInputChange([target.campaignId, ...(values.campaignId ? [values.campaignId] : [])], save) : save(db);
+      ? this.writeGA4RefreshInputChange([target.campaignId, ...(values.campaignId ? [values.campaignId] : [])], save, 0, false, true, undefined, false, true) : save(db);
   }
 
   async deleteBenchmark(id: string, notificationHides: KPINotificationHide[] = []): Promise<boolean> {
     const target = await this.getBenchmark(id);
       const transaction = target?.campaignId && ['', 'campaign', 'google_analytics'].includes(String(target.platformType || '').trim().toLowerCase())
-        ? this.writeGA4RefreshInputChange.bind(this, target.campaignId) : db.transaction.bind(db);
+        ? (run: (tx: any) => Promise<boolean>) => this.writeGA4RefreshInputChange(target.campaignId, run, 0, false, true, undefined, false, true) : db.transaction.bind(db);
       return await transaction(async (tx: any) => {
       const [existing] = await tx.select({ id: benchmarks.id, campaignId: benchmarks.campaignId }).from(benchmarks).where(eq(benchmarks.id, id)).limit(1);
       if (!existing) return false;

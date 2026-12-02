@@ -45,7 +45,7 @@ import { isLowerIsBetterKpi, computeEffectiveDeltaPct, classifyKpiBandWithPolicy
 import { resolveGA4KpiLiveValue } from "@shared/ga4-kpi-live-value";
 import { getGA4DistinctUsers, getGA4PeriodTraffic } from "@shared/ga4-traffic-window";
 import { getGA4KpiMetricDependencies, resolveGA4KpiMetricIdentity } from "@shared/ga4-kpi-metric-identity";
-import { getGA4KpiReportingWindowLabel, resolveGA4InsightTargetPeriodCompatibility, resolveGA4KpiConsumerState, type GA4KpiInputState, type GA4KpiListState } from "@shared/ga4-kpi-consumer-state";
+import { isValidGA4TargetList, getGA4KpiReportingWindowLabel, resolveGA4InsightTargetPeriodCompatibility, resolveGA4KpiConsumerState, type GA4KpiInputState, type GA4KpiListState } from "@shared/ga4-kpi-consumer-state";
 import { addGA4InsightsDateDays, areGA4InsightsMonthsAdjacent, buildGA4InsightsCalendarRollup, buildGA4InsightsMonthlySeries, buildGA4InsightsRollups, buildGA4InsightsSpendSourceLabels, calculateGA4InsightsDeltaPct, countGA4InsightsConsecutiveDays, filterGA4InsightsBreakdownRowsToImportedDates, buildGA4InsightsDeclineRecommendation, getGA4InsightsSessionConversionRate, isGA4InsightsAnalyticsHistoryInSelectedPropertyScope, normalizeGA4InsightsDailyRows, resolveGA4InsightsCampaignToDateSufficiencyReason, resolveGA4InsightsRevenueWindowState } from "@shared/ga4-insights";
 
 interface Campaign {
@@ -1750,7 +1750,7 @@ export default function GA4Metrics() {
       const response = await fetch(`/api/platforms/google_analytics/kpis?campaignId=${encodeURIComponent(String(campaignId))}`);
       if (!response.ok) throw new Error("Failed to fetch KPIs");
       const data = await response.json();
-      if (!Array.isArray(data)) throw new Error("Invalid KPI list response");
+      if (!isValidGA4TargetList(data, String(campaignId), "kpi")) throw new Error("Invalid KPI list response");
       return data;
     },
   });
@@ -1764,7 +1764,7 @@ export default function GA4Metrics() {
       const response = await fetch(`/api/platforms/google_analytics/benchmarks?campaignId=${encodeURIComponent(String(campaignId || ""))}`);
       if (!response.ok) throw new Error("Failed to fetch benchmarks");
       const data = await response.json();
-      if (!Array.isArray(data)) throw new Error("Invalid Benchmark list response");
+      if (!isValidGA4TargetList(data, String(campaignId), "benchmark")) throw new Error("Invalid Benchmark list response");
       return data;
     },
   });
@@ -2002,6 +2002,11 @@ export default function GA4Metrics() {
     ? String(ga4FailedPublicationQuery[0] === "/api/campaigns" ? ga4FailedPublicationQuery[2] : ga4FailedPublicationQuery[0])
       .split("/").pop()!.split("?")[0].replace(/^ga4-/, "").replace(/-/g, " ")
     : "refresh verification";
+  const retryGA4Targets = async (resource: "kpis" | "benchmarks") => {
+    await queryClient.invalidateQueries({ queryKey: [`/api/platforms/google_analytics/${resource}`, campaignId] });
+    // Retry saved verification too, without waiting for the automatic status poll.
+    await refetchGA4PublicationStatus();
+  };
   const ga4PublicationRefreshStale = ["running", "failed", "delayed"].includes(ga4PublicationStatus?.refreshStatus);
 
   const deriveBenchmarkCategoryFromMetric = (metric: string): string => {
@@ -8247,6 +8252,7 @@ export default function GA4Metrics() {
 
                     <Card>
                       <CardContent>
+                        {kpiListState === "stale" && <Button variant="outline" onClick={() => void retryGA4Targets("kpis")}>Retry</Button>}
                         {kpiListState === "loading" ? (
                           <div className="space-y-4">
                             {[...Array(3)].map((_, i) => (
@@ -8258,7 +8264,7 @@ export default function GA4Metrics() {
                             <AlertCircle className="w-12 h-12 text-red-500 mx-auto mb-4" />
                             <h3 className="text-lg font-semibold text-foreground mb-2">KPIs failed to load</h3>
                             <p className="text-muted-foreground/70 mb-4">No KPI rows are being shown as current. Retry after the KPI request succeeds.</p>
-                            <Button variant="outline" onClick={() => queryClient.invalidateQueries({ queryKey: [`/api/platforms/google_analytics/kpis`, campaignId] })}>
+                            <Button variant="outline" onClick={() => void retryGA4Targets("kpis")}>
                               Retry
                             </Button>
                           </div>
@@ -9099,6 +9105,7 @@ export default function GA4Metrics() {
                     <div className="space-y-4">
                       <Card>
                         <CardContent>
+                      {(benchmarkListState === "failed" || benchmarkListState === "stale") && <Button variant="outline" onClick={() => void retryGA4Targets("benchmarks")}>Retry</Button>}
                       {benchmarkListState === "loading" ? (
                         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                           {[1, 2, 3].map((i) => (

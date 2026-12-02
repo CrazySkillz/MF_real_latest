@@ -9546,6 +9546,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         const expectedRefreshAt = getExpectedScheduledRefreshAt(dataThroughDate, schedulerConfig, now);
         const attempt = getGA4DailyRefreshAttempt(campaign, connection);
         let publication: { reportingDate: string; completedAt: string } | null = null;
+        let initialImport: { reportingDate: string; completedAt: string } | null = null;
         let version: string | null = null;
         let publicationInProgress = false;
         let publicationRetryable = false;
@@ -9553,18 +9554,22 @@ export async function registerRoutes(app: Express): Promise<Server> {
           version = await storage.getGA4PublicationVersion(campaignId);
           const snapshots = await storage.getExecutiveSummaryDailyComparisonData(campaignId, dataThroughDate, dataThroughDate);
           publication = parseGA4AlignedRefreshMarker(snapshots.current?.notes, dataThroughDate);
+          // A verified initial import is current data, but is not scheduled-report readiness.
+          if (!publication) initialImport = await storage.getCompletedGA4InitialImportState(campaignId, dataThroughDate);
           // Reject a receipt read across another worker starting or finishing a write.
-          if (version !== await storage.getGA4PublicationVersion(campaignId)) publication = null;
+          if (version !== await storage.getGA4PublicationVersion(campaignId)) { publication = null; initialImport = null; }
         } catch (error: any) {
           if (error?.message !== "GA4_REFRESH_PUBLICATION_BUSY") throw error;
           publication = null;
+          initialImport = null;
           publicationInProgress = error.publicationInProgress === true;
           publicationRetryable = error.publicationRetryable === true;
         }
+        const completedAt = publication?.completedAt || initialImport?.completedAt || null;
         const refreshStatus = publicationInProgress ? "running" : resolveGA4RefreshStatus({
-          dataThroughDate, expectedRefreshAt, lastCompletedRefreshAt: publication?.completedAt || null,
+          dataThroughDate, expectedRefreshAt, lastCompletedRefreshAt: completedAt,
           refreshIsStale: !!expectedRefreshAt && expectedRefreshAt <= now
-            && (!publication || Date.parse(publication.completedAt) < expectedRefreshAt.getTime()),
+            && (!completedAt || Date.parse(completedAt) < expectedRefreshAt.getTime()),
           attempt, now,
         });
         return res.json({

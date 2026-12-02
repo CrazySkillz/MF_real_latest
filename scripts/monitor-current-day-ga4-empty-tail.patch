@@ -13195,7 +13195,7 @@ index 57281109..45e891ae 100644
                            {[1, 2, 3].map((i) => (
 
 diff --git a/server/storage.ts b/server/storage.ts
-index 81974511..ea6e682e 100644
+index 81974511..8ee20c9d 100644
 --- a/server/storage.ts
 +++ b/server/storage.ts
 @@ -1731,7 +1731,7 @@ export class DatabaseStorage implements IStorage {
@@ -13207,7 +13207,12 @@ index 81974511..ea6e682e 100644
      const campaignIds = Array.from(new Set((Array.isArray(campaignId) ? campaignId : [campaignId]).filter((id): id is string => Boolean(id)))).sort();
      return db.transaction(async (tx: any) => {
        if (lockTimeoutMs > 0) await tx.execute(sql`SELECT set_config('lock_timeout', ${`${lockTimeoutMs}ms`}, true)`);
-@@ -1755,7 +1755,9 @@ export class DatabaseStorage implements IStorage {
+@@ -1751,11 +1751,13 @@ export class DatabaseStorage implements IStorage {
+           if (revenueChange || forceFinancialPublication) throw new Error('GA4_REVENUE_PUBLICATION_UNAVAILABLE');
+           return result;
+         }
+-        const unfinished = await tx.select({ campaignId: ga4RefreshWork.campaignId, scope: ga4RefreshWork.scope }).from(ga4RefreshWork)
++        const unfinished = await tx.select({ campaignId: ga4RefreshWork.campaignId, reportingDate: ga4RefreshWork.reportingDate, scope: ga4RefreshWork.scope }).from(ga4RefreshWork)
            .where(and(inArray(ga4RefreshWork.campaignId, campaignIds), ne(ga4RefreshWork.status, 'completed'),
              sql`${ga4RefreshWork.scopeHash} NOT LIKE 'invalidated:%'`));
          const invalidated = await tx.update(ga4RefreshWork).set({
@@ -13218,7 +13223,7 @@ index 81974511..ea6e682e 100644
            status: sql`CASE WHEN ${ga4RefreshWork.status} = 'completed' THEN 'completed' ELSE 'pending' END`,
            leaseToken: null, leaseExpiresAt: null, updatedAt: sql`clock_timestamp()`,
          }).where(inArray(ga4RefreshWork.campaignId, campaignIds)).returning({ campaignId: ga4RefreshWork.campaignId });
-@@ -1797,7 +1799,8 @@ export class DatabaseStorage implements IStorage {
+@@ -1797,9 +1799,11 @@ export class DatabaseStorage implements IStorage {
            if (process.env.GA4_DURABLE_RECOVERY_ENABLED === 'false') throw new Error('GA4_REVENUE_PUBLICATION_UNAVAILABLE');
            await tx.insert(ga4RefreshWork).values({ campaignId: id, dueAt: sql`date_trunc('milliseconds', clock_timestamp())`, reportingDate, ...scope });
          }
@@ -13227,8 +13232,11 @@ index 81974511..ea6e682e 100644
 +          && (!targetDefinitionOnly || unfinished.some((work: any) => work.campaignId === id)));
          if (changedCampaignIds.length) await tx.update(metricSnapshots).set({ notes: null }).where(and(
            inArray(metricSnapshots.campaignId, changedCampaignIds), eq(metricSnapshots.snapshotType, "executive_summary_daily"),
++          targetDefinitionOnly ? or(...unfinished.map((work: any) => and(eq(metricSnapshots.campaignId, work.campaignId), eq(metricSnapshots.reportingDate, work.reportingDate)))) : undefined,
            sql`split_part(${metricSnapshots.notes}, ':', 1) IN ('ga4_aligned_refresh_v1', 'ga4_refresh_publication_v1')`,
-@@ -6856,7 +6859,7 @@ export class DatabaseStorage implements IStorage {
+         ));
+       }
+@@ -6856,7 +6860,7 @@ export class DatabaseStorage implements IStorage {
        && Boolean(resolveGA4KpiMetricIdentity(kpiData.metric, kpiData.name));
      if (isCanonicalActiveGA4KPI) {
        return createActiveCanonicalGA4KPI(kpiData, {
@@ -13237,7 +13245,7 @@ index 81974511..ea6e682e 100644
          lockCampaign: async (tx: any, id) => {
            const rows = await tx.select({ id: campaigns.id }).from(campaigns).where(eq(campaigns.id, id)).for("update");
            return rows.length === 1;
-@@ -6883,7 +6886,7 @@ export class DatabaseStorage implements IStorage {
+@@ -6883,7 +6887,7 @@ export class DatabaseStorage implements IStorage {
      return kpi;
      };
      return campaignId && ['', 'campaign', 'google_analytics'].includes(String(kpiData.platformType || '').trim().toLowerCase())
@@ -13246,7 +13254,7 @@ index 81974511..ea6e682e 100644
    }
  
    async updateKPI(id: string, kpiData: Partial<InsertKPI> & GA4RefreshWriteInput): Promise<KPI | undefined> {
-@@ -6907,14 +6910,14 @@ export class DatabaseStorage implements IStorage {
+@@ -6907,14 +6911,14 @@ export class DatabaseStorage implements IStorage {
        return this.writeGA4DerivedChange(target.campaignId, kpiData, save);
      }
      return target?.campaignId && changesDefinition && ['', 'campaign', 'google_analytics'].includes(String(target.platformType || '').trim().toLowerCase())
@@ -13263,7 +13271,7 @@ index 81974511..ea6e682e 100644
        getById: async (tx: any, kpiId) => (await tx.select().from(kpis).where(eq(kpis.id, kpiId)).limit(1))[0],
        lockCampaign: async (tx: any, campaignId) => (await tx.select({ id: campaigns.id }).from(campaigns).where(eq(campaigns.id, campaignId)).for("update")).length === 1,
        listCampaignGA4KPIs: (tx: any, campaignId) => tx.select().from(kpis).where(and(eq(kpis.platformType, "google_analytics"), eq(kpis.campaignId, campaignId))),
-@@ -6926,7 +6929,7 @@ export class DatabaseStorage implements IStorage {
+@@ -6926,7 +6930,7 @@ export class DatabaseStorage implements IStorage {
      try {
        const target = await this.getKPI(id);
        const transaction = target?.campaignId && ['', 'campaign', 'google_analytics'].includes(String(target.platformType || '').trim().toLowerCase())
@@ -13272,7 +13280,7 @@ index 81974511..ea6e682e 100644
        return await transaction(async (tx: any) => {
          const [existing] = await tx.select({ id: kpis.id, campaignId: kpis.campaignId })
            .from(kpis)
-@@ -7181,7 +7184,7 @@ export class DatabaseStorage implements IStorage {
+@@ -7181,7 +7185,7 @@ export class DatabaseStorage implements IStorage {
      return benchmark;
      };
      return benchmarkData.campaignId && ['', 'campaign', 'google_analytics'].includes(String(benchmarkData.platformType || '').trim().toLowerCase())
@@ -13281,7 +13289,7 @@ index 81974511..ea6e682e 100644
    }
  
    async updateBenchmark(id: string, updateData: Partial<InsertBenchmark> & GA4RefreshWriteInput): Promise<Benchmark | undefined> {
-@@ -7205,13 +7208,13 @@ export class DatabaseStorage implements IStorage {
+@@ -7205,13 +7209,13 @@ export class DatabaseStorage implements IStorage {
        return this.writeGA4DerivedChange(target.campaignId, updateData, save);
      }
      return target?.campaignId && changesDefinition && ['', 'campaign', 'google_analytics'].includes(String(target.platformType || '').trim().toLowerCase())

@@ -1,5 +1,5 @@
 {
-  "expectedCommit": "4e48e6a54b7a80e80e84d8799740411f6b73338d",
+  "expectedCommit": "69324b5bfd47b59763d81ff140761006a832cd20",
   "files": [
     {
       "path": "client/src/components/AddRevenueWizardModal.tsx",
@@ -249,7 +249,7 @@
     {
       "path": "server/storage.ts",
       "before": "37c95feaec64ffe933cad258c82b84e137646152f64a36ef3267cd5e45e3a4f1",
-      "after": "79119b71f5a60c64fc5286595ddba9ef751cfbaecd6ae2706a1fcfa56b2dd4ec"
+      "after": "0d9b0e4422a730f3843f682ce8a86cfc65f34ae68133867279603d116bf4407f"
     },
     {
       "path": "server/utils/shopify-provider.ts",

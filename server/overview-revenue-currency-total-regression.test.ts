@@ -29,7 +29,7 @@ describe("GA4 Overview revenue currency and total integrity", () => {
       { currency: "USD", sourceCurrency: "USD", sourceType: "hubspot", revenue: "5100.00", mappingConfig: "{}" },
       { currency: "usd", sourceCurrency: "USD", sourceType: "csv", revenue: "600.00", mappingConfig: "{}" },
     ], "usd")).toBe("USD");
-    expect(source("server/storage.ts").match(/assertGa4RevenueCurrencyIntegrity\(/g)?.length).toBe(2);
+    expect(source("server/storage.ts").match(/assertGa4RevenueCurrencyIntegrity\(/g)?.length).toBe(3);
   });
 
   it("fails GA4 CSV and Google Sheets revenue imports when a supplied currency differs from the campaign", () => {

@@ -1725,7 +1725,7 @@ export class DatabaseStorage implements IStorage {
           if (revenueChange || forceFinancialPublication) throw new Error('GA4_REVENUE_PUBLICATION_UNAVAILABLE');
           return result;
         }
-        const unfinished = await tx.select({ campaignId: ga4RefreshWork.campaignId, scope: ga4RefreshWork.scope }).from(ga4RefreshWork)
+        const unfinished = await tx.select({ campaignId: ga4RefreshWork.campaignId, reportingDate: ga4RefreshWork.reportingDate, scope: ga4RefreshWork.scope }).from(ga4RefreshWork)
           .where(and(inArray(ga4RefreshWork.campaignId, campaignIds), ne(ga4RefreshWork.status, 'completed'),
             sql`${ga4RefreshWork.scopeHash} NOT LIKE 'invalidated:%'`));
         const invalidated = await tx.update(ga4RefreshWork).set({
@@ -1777,6 +1777,7 @@ export class DatabaseStorage implements IStorage {
           && (!targetDefinitionOnly || unfinished.some((work: any) => work.campaignId === id)));
         if (changedCampaignIds.length) await tx.update(metricSnapshots).set({ notes: null }).where(and(
           inArray(metricSnapshots.campaignId, changedCampaignIds), eq(metricSnapshots.snapshotType, "executive_summary_daily"),
+          targetDefinitionOnly ? or(...unfinished.map((work: any) => and(eq(metricSnapshots.campaignId, work.campaignId), eq(metricSnapshots.reportingDate, work.reportingDate)))) : undefined,
           sql`split_part(${metricSnapshots.notes}, ':', 1) IN ('ga4_aligned_refresh_v1', 'ga4_refresh_publication_v1')`,
         ));
       }

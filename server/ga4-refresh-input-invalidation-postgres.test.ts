@@ -151,6 +151,16 @@ describe.skipIf(!testUrl)("GA4 refresh invalidation on ordinary input edits", ()
     }
     await assertSource();
   });
+  it("a target edit revokes unfinished output without erasing completed historical receipts", async () => {
+    const before = await publishedCampaign();
+    const pending = (await storage.ensureGA4RefreshWork("a", "owner-a", new Date(), "2026-10-18"))!;
+    const running = (await storage.claimGA4RefreshWork("a", "owner-a", pending.id, 120_000))!;
+    await database.current.insert(schema.metricSnapshots).values({ campaignId: "a", snapshotType: "executive_summary_daily", reportingDate: "2026-10-18", notes: "ga4_aligned_refresh_v1:2026-10-18:2026-10-18T08:00:00Z" });
+    await storage.createBenchmark(benchmark);
+    expect((await pool.query("SELECT * FROM metric_snapshots WHERE reporting_date=$1 ORDER BY campaign_id", [date])).rows).toEqual(before.snapshots);
+    expect((await pool.query("SELECT notes FROM metric_snapshots WHERE reporting_date='2026-10-18'")).rows[0].notes).toBeNull();
+    await expect(accepts({ campaignId: "a", ownerId: "owner-a", reportingDate: "2026-10-18", work: { id: running.id, leaseToken: running.leaseToken } })).rejects.toThrow("GA4_REFRESH_WORK_OWNERSHIP_LOST");
+  });
   it("target creation does not invent verification for already-invalidated publications", async () => {
     await publishedCampaign();
     await pool.query("UPDATE ga4_refresh_work SET scope_hash='invalidated:'||id");

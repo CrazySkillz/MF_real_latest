@@ -3,6 +3,7 @@ import ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
 import { keepPreviousData } from "@tanstack/react-query";
 import { savedNativeRevenueComparison } from "../client/src/lib/performance-financial-source-dates";
+import { isValidGA4TargetList } from "../shared/ga4-kpi-consumer-state";
 
 const page = readFileSync("client/src/pages/campaign-performance.tsx", "utf8");
 const ast = ts.createSourceFile("page.tsx", page, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -12,7 +13,7 @@ function options(binding: string, fetch: any) {
     && n.name.elements.some(e => e.name.getText(ast) === binding)) node = n; ts.forEachChild(n, visit); };
   visit(ast);
   const code = (node!.initializer as ts.CallExpression).arguments[0].getText(ast);
-  const values = { fetch, keepPreviousData, campaignId: "campaign", campaign: { id: "campaign", currency: "EUR" }, demoMode: false,
+  const values = { fetch, keepPreviousData, isValidGA4TargetList, campaignId: "campaign", campaign: { id: "campaign", currency: "EUR" }, demoMode: false,
     performanceGA4PropertyId: "123", performanceGA4FinancialEndDate: "2026-12-01", requestedRevenueComparisonEndDate: "2026-11-30",
     requestedSpendComparisonEndDate: "2026-11-30", performanceGA4SummaryResponse: { reportingTimeZone: "Europe/London" }, PERFORMANCE_SUMMARY_REFRESH_MS: 30000 };
   return new Function(...Object.keys(values), ts.transpileModule(`return (${code});`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText)(...Object.values(values));
@@ -28,8 +29,33 @@ const fixture = () => ({ current: { native: { success: true, propertyId: "123", 
 describe("Performance Summary malformed target lists", () => {
   it.each(["kpis", "benchmarks"])("rejects malformed %s without treating errors as an empty list", async binding => {
     for (const body of [null, {}, { success: false }, "invalid", 1, [null], [1], [{}], [{ id: " " }]]) await expect(options(binding, async () => response(body)).queryFn()).rejects.toThrow(/Invalid GA4/);
-    for (const body of [[], [{ id: "target" }]]) await expect(options(binding, async () => response(body)).queryFn()).resolves.toEqual(body);
+    const row = { id: "target", campaignId: "campaign", platformType: "google_analytics", name: "Revenue", metric: "revenue", unit: "EUR", category: "performance", status: "active", currentValue: "40.50", targetValue: "70", benchmarkValue: "70" };
+    for (const body of [[], [row]]) await expect(options(binding, async () => response(body)).queryFn()).resolves.toEqual(body);
+    for (const bad of [{ name: { unexpected: "Revenue" } }, { metric: [] }, { unit: {} }, { campaignId: "other" }, { platformType: "linkedin" }, { targetValue: "bad", benchmarkValue: "bad" }]) {
+      await expect(options(binding, async () => response([{ ...row, ...bad }])).queryFn()).rejects.toThrow(/Invalid GA4/);
+    }
+    await expect(options(binding, async () => response([row, row])).queryFn()).rejects.toThrow(/Invalid GA4/);
     await expect(options(binding, async () => response([], 503)).queryFn()).rejects.toThrow(/Failed to fetch/);
+  });
+});
+
+describe("Performance Summary conversion availability", () => {
+  const scoring = (conversions: unknown) => {
+    const parser = page.slice(page.indexOf("const parseScoringNumber ="), page.indexOf("const kpiListState:"));
+    const totals = page.slice(page.indexOf("const liveScoringTrafficTotals ="), page.indexOf("const scoringSessions ="));
+    return new Function("performanceGA4SummaryResponse", "demoMode", ts.transpileModule(`${parser}\n${totals}\nreturn { totals: scoringTrafficTotals, available: scoringTrafficMetricAvailability.conversions };`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText)(
+      { overviewTotals: { sessions: 133, users: 11, conversions, pageviews: 1137, engagedSessions: 96, conversionRate: 0.7518796992481203 } }, false,
+    );
+  };
+  it.each([null, undefined, "", " ", false, true, [], [1], {}, "bad", Infinity, -1])("withholds missing or invalid conversions %j instead of a verified zero", value => {
+    const result = scoring(value);
+    expect(result.available).toBe(false);
+    expect(Number.isNaN(result.totals.conversions)).toBe(true);
+    expect(result.totals.sessions).toBe(133);
+    expect(result.totals.users).toBe(11);
+  });
+  it.each([0, "0", 1, "1", 0.25])("preserves recorded conversions including zero and fractional credit: %j", value => {
+    expect(scoring(value)).toMatchObject({ available: true, totals: { conversions: Number(value), sessions: 133, users: 11 } });
   });
 });
 

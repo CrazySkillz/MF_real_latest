@@ -277,7 +277,7 @@ describe("Recent Movement exact saved Sessions fallback", () => {
 
 describe("Performance Summary native session conversion-rate scoring", () => {
   const scoring = (conversionRate: any) => compile(
-    slice("const liveScoringTrafficTotals", "const scoringSessions") + "return { totals: scoringTrafficTotals, availability: scoringTrafficMetricAvailability };",
+    slice("const parseScoringNumber", "const kpiListState") + slice("const liveScoringTrafficTotals", "const scoringSessions") + "return { totals: scoringTrafficTotals, availability: scoringTrafficMetricAvailability };",
     { demoMode: false, performanceGA4SummaryResponse: { overviewTotals: { sessions: 4472, users: 4496, conversions: 440, pageviews: 7936, engagedSessions: 3246, conversionRate } } });
   it.each([9.593023255813954, 0, 100])("propagates native rate %s to health, priority and actions", rate => {
     const actual = scoring(rate);

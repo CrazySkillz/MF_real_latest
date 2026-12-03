@@ -17,6 +17,16 @@ function clientFixture() {
 }
 describe('Instagram spend provider scope', () => {
   afterEach(() => vi.restoreAllMocks());
+  it('reads spend with ads_read when Meta denies the business field, preserving the legacy account request', async () => {
+    const { client, get } = clientFixture(); const fallback = get.getMockImplementation()!;
+    get.mockImplementation(async (path: string, ...args: any[]) => {
+      if (String(args[0]?.params?.fields).split(',').includes('business')) throw new Error('(#100) Requires business_management permission to access the field.');
+      return fallback(path);
+    });
+    await expect(client.getAdAccount('123')).rejects.toThrow('business_management');
+    await expect(client.getInstagramSpendReport(input)).resolves.toMatchObject({ amount: 12.3 });
+    expect((get.mock.calls[1] as any)[1].params.fields.split(',')).toEqual(['id', 'name', 'account_status', 'currency', 'timezone_name']);
+  });
   it('uses Instagram-only daily account Insights, exact currency and selected campaigns, including verified zero days', async () => {
     const { client, get } = clientFixture();
     const result = await client.getInstagramSpendReport(input);
@@ -83,7 +93,7 @@ function routeFixture() {
   const deps: any = { app, storage, z, ensureCampaignAccess: access, importRateLimiter: null, oauthRateLimiter: null, requireCampaignAccessParamId: null,
     getInternalGA4RefreshWriteInput: metadata, getReportingDateWindow: () => ({ endDate: '2026-11-02' }), getActorId: () => 'owner-a',
     prepareGa4FinancialImport: vi.fn(async () => false), replayGa4FinancialImport: vi.fn(async () => false), recalcCampaignSpend: recalc, recomputeGA4SpendBeforeResponse: recompute,
-    decryptString: () => JSON.stringify(pending), require: () => ({ MetaGraphAPIClient: class { getInstagramSpendReport = provider; getAdAccount = account; } }) };
+    decryptString: () => JSON.stringify(pending), require: () => ({ MetaGraphAPIClient: class { getInstagramSpendReport = provider; getInstagramSpendAccount = account; } }) };
   new Function(...Object.keys(deps), ts.transpileModule(section, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText)(...Object.values(deps));
   async function invoke(path = '/process', body: any = { selectedCampaignIds: ['11'] }, method = 'post') {
     const res: any = { code: 200, status: vi.fn(function(this: any, code) { this.code = code; return this; }), json: vi.fn(function(this: any, data) { this.data = data; return this; }) };

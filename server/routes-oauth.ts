@@ -24336,7 +24336,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         || !Number.isFinite(pending.validUntil) || pending.validUntil < Date.now() || !Number.isFinite(pending.expiresAt) || pending.expiresAt <= Date.now()
         || !pending.accounts?.some((account: any) => account.id === accountId)) return res.status(400).json({ error: 'Instagram authorization is invalid or expired. Reconnect.' });
       const { MetaGraphAPIClient } = await import('./services/meta-graph-api');
-      const account = await new MetaGraphAPIClient(pending.accessToken, 'v27.0').getAdAccount(accountId);
+      const account = await new MetaGraphAPIClient(pending.accessToken, 'v27.0').getInstagramSpendAccount(accountId);
       if (account?.id !== `act_${accountId}` || account.account_status !== 1 || account.currency !== campaign.currency) return res.status(400).json({ error: 'Select an active ad account in the campaign currency.' });
       const current = await storage.getInstagramConnection(campaign.id);
       await storage.saveInstagramSpendConnection(campaign.id, { campaignId: campaign.id, adAccountId: accountId, adAccountName: account.name,

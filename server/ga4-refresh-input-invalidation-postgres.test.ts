@@ -322,6 +322,44 @@ describe.skipIf(!testUrl)("GA4 refresh invalidation on ordinary input edits", ()
       await storage.createSpendSource({ ...source, sourceType: 'csv' });
       await expect(accepts(scope)).rejects.toThrow('GA4_REFRESH_WORK_OWNERSHIP_LOST');
     });
+  it('publishes saved Instagram spend through owned recovery without changing source records or another campaign', async () => {
+    await pool.query("UPDATE ga4_connections SET property_id='542352127'");
+    await database.current.insert(schema.instagramConnections).values({ id: 'ig-a', campaignId: 'a', method: 'oauth', adAccountId: '123',
+      spendOnly: true, sourceContractVersion: 'ga4_instagram_spend_v1', publisherPlatformFilter: 'instagram' });
+    const saved = await storage.replaceSpendSourceWithRecords('a', null, 'ad_platforms', 'ga4', {
+      campaignId: 'a', sourceType: 'ad_platforms', platformContext: 'ga4', displayName: 'Instagram', currency: 'EUR',
+      mappingConfig: JSON.stringify({ platform: 'instagram', version: 1, publisherPlatform: 'instagram', connectionId: 'ig-a', adAccountId: '123' }),
+    }, [{ campaignId: 'a', date, spend: '0.63', currency: 'EUR' }]);
+    const before = (await pool.query('SELECT * FROM spend_records ORDER BY id')).rows;
+    expect(await storage.isGA4NativeRecoveryEligible('a')).toBe(false);
+    expect(await storage.isGA4NativeRecoveryEligible('a', { includeFinancialSources: true, revenueChange: true })).toBe(true);
+    expect(await storage.isGA4NativeRecoveryEligible('a', { includeFinancialSources: true })).toBe(true);
+    const pending = (await storage.getRecoverableGA4RefreshWork()).find(work => work.campaignId === 'a')!;
+    expect((pending.scope as any).kind).toBe('revenue_change');
+    expect(await storage.hasUnfinishedGA4RefreshSince('a', 'owner-a', new Date(pending.dueAt))).toBe(true);
+    expect(await storage.hasUnfinishedGA4RefreshSince('a', 'owner-b', new Date(pending.dueAt))).toBe(false);
+    expect(await storage.hasUnfinishedGA4RefreshSince('a', 'owner-a', new Date(Date.now() + 60_000))).toBe(false);
+    const claimed = (await storage.claimGA4RefreshWork('a', 'owner-a', pending.id, 120_000))!;
+    expect(claimed).toBeTruthy();
+    expect(await accepts({ campaignId: 'a', ownerId: 'owner-a', reportingDate: pending.reportingDate,
+      work: { id: claimed.id, leaseToken: claimed.leaseToken! } })).toBe(true);
+    expect((await storage.getSpendBreakdownBySource('a', date, date, 'ga4'))[0]).toMatchObject({ sourceId: saved.id, spend: 0.63 });
+    expect((await pool.query('SELECT * FROM spend_records ORDER BY id')).rows).toEqual(before);
+    expect(await storage.isGA4NativeRecoveryEligible('b')).toBe(true);
+    expect((await storage.getCampaign('b'))?.ownerId).toBe('owner-b');
+  });
+  it.each(['main-platform', 'wrong-account', 'wrong-connection', 'wrong-contract', 'wrong-publisher', 'wrong-version', 'missing-connection', 'wrong-owner-scope'])(
+    'rejects incompatible Instagram recovery: %s', async issue => {
+      await pool.query("UPDATE ga4_connections SET property_id='542352127'");
+      if (issue !== 'missing-connection') await database.current.insert(schema.instagramConnections).values({ id: 'ig-a',
+        campaignId: issue === 'wrong-owner-scope' ? 'b' : 'a', method: 'oauth', adAccountId: issue === 'wrong-account' ? '456' : '123',
+        spendOnly: issue !== 'main-platform', sourceContractVersion: issue === 'wrong-contract' ? 'other' : 'ga4_instagram_spend_v1', publisherPlatformFilter: 'instagram' });
+      await storage.createSpendSource({ campaignId: 'a', sourceType: 'ad_platforms', platformContext: 'ga4', currency: 'EUR',
+        mappingConfig: JSON.stringify({ platform: 'instagram', version: issue === 'wrong-version' ? 2 : 1,
+          publisherPlatform: issue === 'wrong-publisher' ? 'facebook' : 'instagram', connectionId: issue === 'wrong-connection' ? 'other' : 'ig-a', adAccountId: '123' }) });
+      expect(await storage.isGA4NativeRecoveryEligible('a', { includeFinancialSources: true, revenueChange: true })).toBe(false);
+      expect(await storage.isGA4NativeRecoveryEligible('a', { includeFinancialSources: true })).toBe(false);
+  });
   it('rejects deferred and unknown financial source types during recovery', async () => {
     await pool.query("UPDATE ga4_connections SET property_id='542352127'");
     const saved = await storage.createSpendSource({ ...source, sourceType: 'ad_platforms', mappingConfig: JSON.stringify({ platform: 'meta' }) });

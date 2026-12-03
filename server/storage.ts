@@ -1826,7 +1826,16 @@ export class DatabaseStorage implements IStorage {
               : ['google_sheets', 'ad_platforms', 'csv', 'manual', 'custom'];
             if (!types.includes(source.sourceType)) return false;
             if (source.sourceType === 'ad_platforms') {
-              try { if (JSON.parse(source.mappingConfig || '{}').platform !== 'google_ads') return false; } catch { return false; }
+              try {
+                const mapping = JSON.parse(source.mappingConfig || '{}');
+                if (mapping.platform === 'instagram' && table === spendSources) {
+                  const links = await tx.select().from(instagramConnections).where(eq(instagramConnections.campaignId, campaignId));
+                  if (mapping.version !== 1 || mapping.publisherPlatform !== 'instagram' || links.length !== 1
+                    || links[0].id !== mapping.connectionId || links[0].adAccountId !== mapping.adAccountId
+                    || !links[0].spendOnly || links[0].method !== 'oauth' || links[0].sourceContractVersion !== 'ga4_instagram_spend_v1'
+                    || links[0].publisherPlatformFilter !== 'instagram') return false;
+                } else if (mapping.platform !== 'google_ads') return false;
+              } catch { return false; }
             }
           }
           continue;
@@ -1837,6 +1846,12 @@ export class DatabaseStorage implements IStorage {
       for (const table of [linkedinConnections, metaConnections, instagramConnections, tiktokConnections, googleAdsConnections, ga4GoogleAdsSpendConnections]) {
         if (options.includeFinancialSources && options.revenueChange) continue;
         if (options.includeFinancialSources && (table === googleAdsConnections || table === ga4GoogleAdsSpendConnections)) continue;
+        if (options.includeFinancialSources && table === instagramConnections) {
+          const links = await tx.select().from(instagramConnections).where(eq(instagramConnections.campaignId, campaignId));
+          if (links.every((link: any) => link.spendOnly === true && link.method === 'oauth'
+            && link.sourceContractVersion === 'ga4_instagram_spend_v1' && link.publisherPlatformFilter === 'instagram')) continue;
+          return false;
+        }
         const [source] = await tx.select({ id: table.id }).from(table).where(eq(table.campaignId, campaignId)).limit(1);
         if (source) return false;
       }
@@ -1898,8 +1913,9 @@ export class DatabaseStorage implements IStorage {
     return this.withGA4RefreshTransaction(async tx => {
       const scope = await this.readGA4RefreshWorkScope(tx, campaignId, ownerId, { readOnly: true });
       if (!scope) return false;
+      const financialScope = await this.readGA4RefreshWorkScope(tx, campaignId, ownerId, { readOnly: true, revenueChange: true });
       const [work] = await tx.select({ id: ga4RefreshWork.id }).from(ga4RefreshWork).where(and(
-        eq(ga4RefreshWork.campaignId, campaignId), eq(ga4RefreshWork.scopeHash, scope.scopeHash),
+        eq(ga4RefreshWork.campaignId, campaignId), inArray(ga4RefreshWork.scopeHash, [scope.scopeHash, financialScope?.scopeHash || scope.scopeHash]),
         ne(ga4RefreshWork.status, 'completed'), gte(ga4RefreshWork.dueAt, dueAt), sql`${ga4RefreshWork.dueAt} <= clock_timestamp()`,
       )).limit(1);
       return Boolean(work);

@@ -13,6 +13,69 @@ const between = (source: string, start: string, end: string) => {
   return source.slice(startIndex, endIndex);
 };
 
+describe("complete Landing Pages import and saved response", () => {
+  const connection = { getGA4Connection: async () => ({ propertyId: "123", accessToken: "fixture" }) };
+  const rawRows = () => Array.from({ length: 181 }, (_, i) => ({
+    dimensionValues: [i === 1 || i === 4 ? "(not set)" : `/page-${i + 1}`, "qr", "packaging"].map(value => ({ value })),
+    metricValues: [1, 1, [64, 68, 149, 171, 180].includes(i) ? 1 : 0, [64, 68, 149, 171, 180].includes(i) ? 40 : 0,
+      [64, 68, 149, 171, 180].includes(i) ? 1 : 0].map(value => ({ value: String(value) })),
+  }));
+  const run = () => ga4Service.getLandingPagesReport("campaign", connection, "2026-12-03", "123", 50, ["saved-a"], "2026-12-03", true, { "2026-12-03": 5 });
+
+  it.each([false, true])("imports converting rows beyond 50, including the final page; UTM fallback=%s", async fallback => {
+    const calls: any[] = [], rows = rawRows();
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: any) => {
+      const body = JSON.parse(init.body); calls.push(body);
+      expect(body.dimensions.map((d: any) => d.name)).toEqual(["landingPagePlusQueryString", "sessionSource", "sessionMedium"]);
+      const sessionScope = JSON.stringify(body.dimensionFilter).includes("sessionCampaignName");
+      return new Response(JSON.stringify(fallback && sessionScope ? { rowCount: 0, rows: [] }
+        : { rowCount: rows.length, rows: rows.slice(body.offset, body.offset + body.limit) }));
+    }));
+    const result = await run();
+    expect(result.rows).toHaveLength(179);
+    expect(result.totals).toEqual({ sessions: 179, users: 179, conversions: 5, revenue: 200 });
+    expect(result.rows.filter(r => r.conversions)).toHaveLength(5);
+    expect(result.rows.at(-1)).toMatchObject({ landingPage: "/page-181", conversions: 1, sessionKeyEventRate: 1 });
+    const pages = fallback ? calls.slice(1) : calls;
+    expect(pages.map(c => c.offset)).toEqual([0, 50, 100, 150]);
+    for (const body of pages) {
+      expect(body.dateRanges).toEqual([{ startDate: "2026-12-03", endDate: "2026-12-03" }]);
+      expect(body.dimensionFilter).toEqual(pages[0].dimensionFilter);
+      expect(body.orderBys).toEqual(pages[0].orderBys);
+      expect(JSON.stringify(body.dimensionFilter)).toContain("saved-a");
+    }
+  });
+
+  it.each(["empty", "changed count", "duplicate", "unsafe count", "negative count", "fractional count", "missing count", "restricted continuation"])("rejects incomplete or unreliable provider pagination: %s", async kind => {
+    const rows = rawRows();
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: any) => {
+      const body = JSON.parse(init.body);
+      let rowCount: any = rows.length, page = rows.slice(body.offset, body.offset + body.limit);
+      if (kind === "unsafe count") rowCount = 100001;
+      if (kind === "negative count") { rowCount = -1; page = []; }
+      if (kind === "fractional count") { rowCount = 0.5; page = []; }
+      if (kind === "missing count") rowCount = undefined;
+      if (body.offset && kind === "empty") page = [];
+      if (body.offset && kind === "changed count") rowCount++;
+      if (body.offset && kind === "duplicate") page = rows.slice(0, page.length);
+      return new Response(JSON.stringify({ rowCount, rows: page,
+        ...(body.offset && kind === "restricted continuation" ? { metadata: { subjectToThresholding: true } } : {}) }));
+    }));
+    await expect(run()).rejects.toThrow(/GA4_LANDING_PAGE_(PAGINATION_INCOMPLETE|DUPLICATE_ROWS)|GA4_DATA_QUALITY_UNAVAILABLE/);
+  });
+
+  it("returns every saved row without changing its values, totals, dates or publication timestamp", () => {
+    const route = between(read("server/routes-oauth.ts"), 'app.get("/api/campaigns/:id/ga4-landing-pages"', 'app.get("/api/campaigns/:id/ga4-conversion-events"');
+    const response = between(route, "const result: any = snapshot.landingPages;", "\n      }\n\n      const result = await ga4Service").replace("const result: any", "const result");
+    const rows = rawRows().map((_, i) => ({ landingPage: `/saved-${i}`, sessions: i + 1, conversions: i === 180 ? 1 : 0, sessionKeyEventRate: i === 180 ? 1 : 0 }));
+    const snapshot = { landingPages: { rows, totals: { conversions: 1 } }, windowStart: "2025-12-02", windowEnd: "2026-12-03", updatedAt: "2026-12-03T08:03:00Z" };
+    const result = new Function("snapshot", "res", "dateRange", "importToDateWindow", "validationReadOnly", "limit", response)(snapshot, { json: (body: any) => body }, "365days", {}, true, 50);
+    expect(result.rows).toEqual(rows);
+    expect(result.totals).toEqual(snapshot.landingPages.totals);
+    expect(result).toMatchObject({ startDate: snapshot.windowStart, endDate: snapshot.windowEnd, lastUpdated: snapshot.updatedAt });
+  });
+});
+
 afterEach(() => {
   vi.restoreAllMocks();
 });
@@ -131,7 +194,7 @@ describe("GA4 Overview Landing Pages certification boundary", () => {
     expect(client).toContain("if (needsLandingPages && landingPagesUnavailable) unavailable.push(\"Landing Pages\")");
   });
 
-  it("keeps the API top-50 envelope and exports every available row in both PDF builders", () => {
+  it("exports every saved row in both PDF builders independently of the provider page size", () => {
     const client = read("client/src/pages/ga4-metrics.tsx");
     const scheduled = read("server/ga4-scheduled-report-pdf.ts");
     const query = between(
@@ -378,12 +441,12 @@ describe("GA4 Overview Landing Pages certification boundary", () => {
     )).rejects.toThrow("GA4_LANDING_PAGE_DUPLICATE_ROWS");
   });
 
-  it("fails closed when the provider truncates the bounded top-row page", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => ({
+  it("fails closed when the provider omits a continuation page", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: any) => ({
       ok: true,
       json: async () => ({
         rowCount: 2,
-        rows: [{
+        rows: JSON.parse(init.body).offset ? [] : [{
           dimensionValues: [{ value: "/only-one" }, { value: "google" }, { value: "cpc" }],
           metricValues: [{ value: "2" }, { value: "2" }, { value: "1" }, { value: "0" }, { value: "0.1" }],
         }],

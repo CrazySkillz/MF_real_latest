@@ -424,6 +424,7 @@ export class GoogleAnalytics4Service {
           if (rows.length >= pageSize) throw incompletePaginationError('provider rowCount is unavailable');
           return parseRows(firstPage, revenueMetric, parseUtmFromPageLocation);
         }
+        if (!Number.isSafeInteger(expectedRows) || expectedRows < 0) throw incompletePaginationError('provider rowCount is not a nonnegative integer');
         if (expectedRows > 100000) {
           throw incompletePaginationError(`rowCount ${expectedRows} exceeds safe maximum 100000`);
         }
@@ -538,10 +539,10 @@ export class GoogleAnalytics4Service {
     };
 
     const fetchWindow = async (accessToken: string) => {
-      let base = await fetchRows(accessToken, campaignDimensionFilter, false, limit, 'sessions');
+      let base = await fetchRows(accessToken, campaignDimensionFilter, false, limit, 'sessions', true);
       if (base.rows.length === 0 && pageLocationCampaignFilter) {
         // Keep GA4's landing-page dimension; use the exact saved UTM scope when session campaign attribution is absent.
-        base = await fetchRows(accessToken, pageLocationCampaignFilter, false, limit, 'sessions');
+        base = await fetchRows(accessToken, pageLocationCampaignFilter, false, limit, 'sessions', true);
       }
       assertUniqueBaseRows(base);
       return supplementFromConversionFallback(accessToken, base);

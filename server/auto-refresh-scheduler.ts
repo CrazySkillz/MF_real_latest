@@ -1134,7 +1134,7 @@ export async function runDailyAutoRefreshOnce(
           const [revenueSources, spendSources] = await Promise.all([storage.getRevenueSources(campaignId, "ga4"), storage.getSpendSources(campaignId, "ga4")]);
           if (revenueSources.some(source => source.isActive !== false && !["hubspot", "salesforce", "shopify", "google_sheets", "csv", "manual", "custom"].includes(source.sourceType))
             || spendSources.some(source => source.isActive !== false && !["google_sheets", "ad_platforms", "csv", "manual", "custom"].includes(source.sourceType))) throw new Error("GA4_REFRESH_UNSUPPORTED_FINANCIAL_SOURCE");
-          if (spendSources.some(source => source.isActive !== false && source.sourceType === "ad_platforms" && safeJsonParse(source.mappingConfig)?.platform !== "google_ads")) throw new Error("GA4_REFRESH_UNSUPPORTED_FINANCIAL_SOURCE");
+          if (spendSources.some(source => source.isActive !== false && source.sourceType === "ad_platforms" && !["google_ads", "instagram"].includes(safeJsonParse(source.mappingConfig)?.platform))) throw new Error("GA4_REFRESH_UNSUPPORTED_FINANCIAL_SOURCE");
           for (const source of [...revenueSources, ...spendSources].filter(source => source.isActive !== false)) {
             const mapping = safeJsonParse(source.mappingConfig);
             if (["hubspot", "salesforce", "shopify"].includes(source.sourceType) && !mapping?.selectedValues?.length) throw new Error("GA4_REFRESH_FINANCIAL_MAPPING_INCOMPLETE");
@@ -1260,6 +1260,15 @@ export async function runDailyAutoRefreshOnce(
             const platformContext = String((src as any).platformContext || cfg?.platformContext || "ga4") as any;
             if (platformContext === "ga4") {
               const mappedPlatform = String(cfg?.platform || "").trim().toLowerCase();
+              if (mappedPlatform === 'instagram') {
+                attempted++;
+                const result = await postJson(`/api/campaigns/${encodeURIComponent(campaignId)}/ga4/instagram-spend/process`, {
+                  sourceId: src.id, selectedCampaignIds: cfg.selectedCampaignIds, expectedSourceMappingConfig: src.mappingConfig,
+                }, refreshWriteInput);
+                if (!result.ok || result.json?.success !== true) throw new Error('Instagram spend refresh failed; saved spend retained');
+                succeeded++; anyUpdated = true;
+                continue;
+              }
               const namedGoogleAdsSource = displayName.trim().toLowerCase() === "google ads";
               if (mappedPlatform !== "google_ads") {
                 if (namedGoogleAdsSource) attempted++;

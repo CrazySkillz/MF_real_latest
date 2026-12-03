@@ -223,7 +223,8 @@ export const assertGA4InsightsFinancialCurrencyScope = (
         adPlatform = String(mapping?.platform || "").trim().toLowerCase();
       } catch { /* Invalid mappings remain outside the enabled scope. */ }
       const isEnabledGoogleAdsSpend = sourceType === "ad_platforms" && adPlatform === "google_ads";
-      if (sourceType !== "csv" && sourceType !== "google_sheets" && !isEnabledGoogleAdsSpend) {
+      const isEnabledInstagramSpend = sourceType === "ad_platforms" && adPlatform === "instagram";
+      if (sourceType !== "csv" && sourceType !== "google_sheets" && !isEnabledGoogleAdsSpend && !isEnabledInstagramSpend) {
         throw new Error("Spend source is outside the current GA4 Insights release scope");
       }
     }

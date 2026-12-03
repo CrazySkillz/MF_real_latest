@@ -116,6 +116,7 @@ export class MetaGraphAPIClient {
   private baseUrl: string;
   private axiosInstance: AxiosInstance;
   private rateLimitDelay: number = 100; // ms between requests
+  private instagramSpendDeadline = 0;
 
   constructor(accessToken: string, apiVersion?: string) {
     this.accessToken = accessToken;
@@ -197,6 +198,75 @@ export class MetaGraphAPIClient {
     });
 
     return response.data;
+  }
+
+  // Spend-only reads deliberately use their own validated, fully paginated path.
+  // They do not change the retained Meta/Instagram analytics response contracts.
+  async getInstagramSpendRows(path: string, params: Record<string, any> = {}): Promise<any[]> {
+    if (!this.instagramSpendDeadline) this.instagramSpendDeadline = Date.now() + 90000;
+    const rows: any[] = [], cursors = new Set<string>();
+    let after: string | undefined;
+    for (let page = 0; page < 500; page++) {
+      await this.rateLimit();
+      const remaining = this.instagramSpendDeadline - Date.now();
+      if (remaining <= 0) throw new Error('Instagram spend read timed out; saved spend has been retained');
+      const { data } = await this.axiosInstance.get(path, { timeout: Math.min(30000, remaining), params: { ...params, limit: 500, access_token: this.accessToken, ...(after ? { after } : {}) } });
+      if (!data || !Array.isArray(data.data) || data.error) throw new Error("Instagram spend response is incomplete; saved spend has been retained");
+      rows.push(...data.data);
+      if (rows.length > 100000) throw new Error("Instagram spend report exceeds the supported size; saved spend has been retained");
+      if (!data.paging?.next) return rows;
+      after = data.paging?.cursors?.after;
+      if (typeof after !== 'string' || !after || cursors.has(after)) throw new Error("Instagram spend pagination is incomplete");
+      cursors.add(after);
+    }
+    throw new Error("Instagram spend pagination limit reached");
+  }
+
+  async getInstagramSpendReport(input: { adAccountId: string; startDate: string; endDate: string; currency: string; timeZone: string; selectedCampaignIds?: string[] }) {
+    this.instagramSpendDeadline = Date.now() + 90000;
+    const validDate = (date: string) => /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(Date.parse(date)) && new Date(date).toISOString().slice(0, 10) === date;
+    if (!/^\d+$/.test(input.adAccountId) || !validDate(input.startDate) || !validDate(input.endDate) || input.startDate > input.endDate
+      || (Date.parse(input.endDate) - Date.parse(input.startDate)) / 86400000 > 1095) throw new Error("Instagram spend requires a valid imported date range of at most three years");
+    const account = await this.getAdAccount(input.adAccountId);
+    if (account?.id !== `act_${input.adAccountId}` || account.currency !== input.currency) throw new Error("Instagram ad-account currency must match the campaign currency; automatic currency conversion is not supported");
+    const zone = (value: string) => new Intl.DateTimeFormat('en', { timeZone: value }).resolvedOptions().timeZone;
+    if (!account.timezone_name || zone(account.timezone_name) !== zone(input.timeZone)) throw new Error("Instagram ad-account time zone must match the campaign reporting time zone to keep daily spend aligned");
+    const campaigns = await this.getInstagramSpendRows(`/act_${input.adAccountId}/campaigns`, { fields: 'id,name' });
+    const names = new Map<string, string>();
+    for (const row of campaigns) {
+      if (!/^\d+$/.test(row?.id) || typeof row.name !== 'string' || !row.name || names.has(row.id)) throw new Error("Instagram campaign list is invalid");
+      names.set(row.id, row.name);
+    }
+    const selected = input.selectedCampaignIds;
+    if (selected && (!selected.length || new Set(selected).size !== selected.length || selected.some(id => !names.has(id)))) throw new Error("Selected Instagram campaigns are unavailable in this ad account");
+    const daily = new Map<string, number>(), totals = new Map<string, number>(), seen = new Set<string>();
+    for (let date = input.startDate; date <= input.endDate; date = new Date(Date.parse(date) + 86400000).toISOString().slice(0, 10)) daily.set(date, 0);
+    // Monthly requests avoid oversized synchronous year-long Insights responses.
+    for (let start = input.startDate; start <= input.endDate;) {
+      const end = new Date(Math.min(Date.parse(input.endDate), Date.parse(start) + 30 * 86400000)).toISOString().slice(0, 10);
+      const filtering: any[] = [{ field: 'publisher_platform', operator: 'IN', value: ['instagram'] }];
+      if (selected) filtering.push({ field: 'campaign.id', operator: 'IN', value: selected });
+      const rows = await this.getInstagramSpendRows(`/act_${input.adAccountId}/insights`, {
+        fields: 'campaign_id,campaign_name,account_currency,spend,date_start,date_stop', level: 'campaign', time_increment: 1,
+        breakdowns: 'publisher_platform', filtering: JSON.stringify(filtering), time_range: JSON.stringify({ since: start, until: end }),
+      });
+      for (const row of rows) {
+        const key = `${row.campaign_id}:${row.date_start}`;
+        if (row.publisher_platform !== 'instagram' || !names.has(row.campaign_id) || (selected && !selected.includes(row.campaign_id))
+          || row.account_currency !== input.currency || !validDate(row.date_start) || row.date_start !== row.date_stop
+          || row.date_start < start || row.date_start > end || seen.has(key)
+          || typeof row.spend !== 'string' || !/^\d+(?:\.\d{1,2})?$/.test(row.spend)) throw new Error("Instagram spend facts are invalid or outside the selected scope; saved spend has been retained");
+        const cents = Math.round(Number(row.spend) * 100);
+        if (!Number.isSafeInteger(cents) || cents > 9999999999) throw new Error("Instagram spend amount is outside supported bounds");
+        seen.add(key); daily.set(row.date_start, daily.get(row.date_start)! + cents); totals.set(row.campaign_id, (totals.get(row.campaign_id) || 0) + cents);
+      }
+      start = new Date(Date.parse(end) + 86400000).toISOString().slice(0, 10);
+    }
+    const amount = Array.from(daily.values()).reduce((a, b) => a + b, 0) / 100;
+    if (!Number.isFinite(amount) || amount > 99999999.99) throw new Error("Instagram spend total is outside supported bounds");
+    return { amount, currency: input.currency, timeZone: account.timezone_name, startDate: input.startDate, endDate: input.endDate,
+      campaigns: Array.from(names, ([id, name]) => ({ id, name, spend: (totals.get(id) || 0) / 100 })),
+      records: Array.from(daily, ([date, cents]) => ({ date, spend: (cents / 100).toFixed(2), currency: input.currency })) };
   }
 
   /**

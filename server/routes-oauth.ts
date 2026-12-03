@@ -16,7 +16,7 @@ import { getLatestGA4KPIIdsByDuplicateKey, isLatestGA4KPIForDuplicateKey } from 
 import { assertValidGA4KPIUpdate, GA4_KPI_ACTIVE_METRIC_CONFLICT, GA4_KPI_INVALID_CONFIGURATION, stripSourceComputedGA4KPIEditValue } from "./utils/ga4-kpi-create-guard";
 import { buildShopifyRepairConfirmation, deduplicateShopifyOrders, getShopifyConfirmedRevenueAmounts, getShopifyDiscountCodes, getShopifyOrderReportingDate, getShopifyOrderReportingDateWithinWindow, getShopifyOrderUtm, resolveShopifyGa4RevenueCurrency, shopifyRepairConfirmationMatches, shouldPreserveShopifyDevelopmentStoreLastGood } from './utils/shopify-revenue';
 import { fetchShopifyOrderCustomerJourneyUtms, getShopifyApiVersion, hasShopifyAllOrdersScope, isShopifyPartnerDevelopmentStore, normalizeShopifyDomain, parseShopifyExpiringOfflineToken, refreshShopifyOfflineAccessToken, requireShopifyCampaignOrderWindow, requireShopifyOrderScope, requireShopifyOrderWindowScopes, requireShopifyRevenueScopes, resolveShopifyCampaignOrderWindow, SHOPIFY_CAMPAIGN_WINDOW_ERROR_CODE, SHOPIFY_RECENT_ORDER_WINDOW_DAYS, shopifyAdminFetch, validateShopifyOauthState, type ShopifyOauthState } from './utils/shopify-provider';
-import { assertProductionTokenEncryptionConfigured, resolveOAuthStateSigningSecret } from './utils/tokenVault';
+import { assertProductionTokenEncryptionConfigured, resolveOAuthStateSigningSecret, encryptString, decryptString } from './utils/tokenVault';
 import { assertGA4ServiceAccountPropertyAllowed, GA4_SERVICE_ACCOUNT_METHOD, getGA4ServiceAccountAccessToken, getGA4ServiceAccountConfig, getGA4ServiceAccountPublicStatus, isSupportedGA4ConnectionMethod, normalizeGA4ServiceAccountPropertyId, isGA4ClientServiceAccountSetupEnabled, provisionGA4ClientServiceAccount, getGA4ClientServiceAccountAccessToken } from './utils/ga4-service-account';
 import { getGoogleSheetsServiceAccountAccessToken, getGoogleSheetsServiceAccountPublicStatus, GOOGLE_SHEETS_SERVICE_ACCOUNT_METHOD, normalizeGoogleSheetsSpreadsheetId } from './utils/google-sheets-service-account';
 import { assertGoogleAdsServiceAccountCustomerAllowed, getGoogleAdsServiceAccountAccessToken, getGoogleAdsServiceAccountLoginCustomerId, getGoogleAdsServiceAccountPublicStatus, GOOGLE_ADS_SERVICE_ACCOUNT_METHOD, isSupportedGoogleAdsSpendConnectionMethod, normalizeGoogleAdsCustomerId } from './utils/google-ads-service-account';
@@ -23707,7 +23707,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // ============================================================================
   const META_OAUTH_STATE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 
-  const signMetaOAuthState = (campaignId: string, spendOnly?: boolean): string => {
+  const signMetaOAuthState = (campaignId: string, spendOnly?: boolean, instagramActor?: string): string => {
     const secret = resolveOAuthStateSigningSecret({
       specificSecret: process.env.META_OAUTH_STATE_SECRET || process.env.APP_SECRET,
       purpose: "meta", label: "Meta", developmentFallback: "dev-meta-oauth-state-secret",
@@ -23719,6 +23719,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       t: Date.now(),
       n: randomBytes(12).toString("hex"),
       s: spendOnly ? 1 : 0,
+      ...(instagramActor ? { i: true, a: instagramActor } : {}),
     };
     const payloadB64 = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
     const sig = createHmac("sha256", secret).update(payloadB64).digest();
@@ -23726,7 +23727,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     return `${payloadB64}.${sigB64}`;
   };
 
-  const verifyMetaOAuthState = (stateRaw: unknown): { ok: true; campaignId: string; spendOnly: boolean } | { ok: false; error: string } => {
+  const verifyMetaOAuthState = (stateRaw: unknown): { ok: true; campaignId: string; spendOnly: boolean; instagramActor?: string } | { ok: false; error: string } => {
     const secret = resolveOAuthStateSigningSecret({
       specificSecret: process.env.META_OAUTH_STATE_SECRET || process.env.APP_SECRET,
       purpose: "meta", label: "Meta", developmentFallback: "dev-meta-oauth-state-secret",
@@ -23762,7 +23763,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       return { ok: false, error: "State expired" };
     }
 
-    return { ok: true, campaignId: payload.c, spendOnly: !!payload.s };
+    return { ok: true, campaignId: payload.c, spendOnly: !!payload.s, ...(payload.i === true ? { instagramActor: String(payload.a || '') } : {}) };
   };
 
   /**
@@ -23805,14 +23806,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
       console.log(`[Meta OAuth] Using redirect URI: ${redirectUri}`);
 
       const spendOnly = !!(req.body as any)?.spendOnly;
-      const state = signMetaOAuthState(String(campaignId), spendOnly);
+      const instagramSpend = req.body?.instagramSpend === true;
+      const actor = String(getActorId(req as any) || '');
+      if (instagramSpend && (!spendOnly || !actor)) return res.status(400).json({ error: 'Instagram spend requires an authenticated campaign owner' });
+      const state = signMetaOAuthState(String(campaignId), spendOnly, instagramSpend ? actor : undefined);
 
       // Build Meta/Facebook OAuth URL
       // Scopes: ads_read (read ad account data), ads_management (manage campaigns)
-      const authUrl = `https://www.facebook.com/v19.0/dialog/oauth?` +
+      const authUrl = `https://www.facebook.com/${instagramSpend ? 'v27.0' : 'v19.0'}/dialog/oauth?` +
         `client_id=${encodeURIComponent(appId)}&` +
         `redirect_uri=${encodeURIComponent(redirectUri)}&` +
-        `scope=${encodeURIComponent('ads_read,ads_management')}&` +
+        `scope=${encodeURIComponent(instagramSpend ? 'ads_read' : 'ads_read,ads_management')}&` +
         `state=${encodeURIComponent(state)}`;
 
       res.json({ authUrl, message: "Meta OAuth flow initiated" });
@@ -23893,6 +23897,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       const campaignId = verified.campaignId;
       const spendOnly = verified.spendOnly;
+      const instagramSpend = verified.instagramActor !== undefined;
+      if (instagramSpend && (!spendOnly || !verified.instagramActor || verified.instagramActor !== String(getActorId(req as any) || ''))) return res.status(403).send('Instagram authorization session changed. Please reconnect.');
       console.log(`[Meta OAuth] Processing callback for campaign ${campaignId} (spendOnly: ${spendOnly})`);
 
       const accessOk = await ensureCampaignAccess(req as any, res as any, campaignId);
@@ -23939,7 +23945,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const shortTokenResponse = await retryOAuthExchange(async () => {
         console.log('[Meta OAuth] Attempting token exchange...');
         const response = await fetch(
-          `https://graph.facebook.com/v19.0/oauth/access_token?` +
+          `https://graph.facebook.com/${instagramSpend ? 'v27.0' : 'v19.0'}/oauth/access_token?` +
           `client_id=${encodeURIComponent(appId)}&` +
           `client_secret=${encodeURIComponent(appSecret)}&` +
           `redirect_uri=${encodeURIComponent(redirectUri)}&` +
@@ -23965,7 +23971,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const longTokenResponse = await retryOAuthExchange(async () => {
         console.log('[Meta OAuth] Exchanging for long-lived token...');
         const response = await fetch(
-          `https://graph.facebook.com/v19.0/oauth/access_token?` +
+          `https://graph.facebook.com/${instagramSpend ? 'v27.0' : 'v19.0'}/oauth/access_token?` +
           `grant_type=fb_exchange_token&` +
           `client_id=${encodeURIComponent(appId)}&` +
           `client_secret=${encodeURIComponent(appSecret)}&` +
@@ -23990,6 +23996,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Fetch ad accounts accessible to this token
       const { MetaGraphAPIClient } = await import('./services/meta-graph-api');
       const metaClient = new MetaGraphAPIClient(accessToken);
+
+      if (instagramSpend) {
+        if (typeof accessToken !== 'string' || !accessToken || !Number.isFinite(longTokenResponse.expires_in) || longTokenResponse.expires_in <= 0) throw new Error('Instagram authorization failed');
+        const client = new MetaGraphAPIClient(accessToken, 'v27.0');
+        const accounts = (await client.getInstagramSpendRows('/me/adaccounts', { fields: 'id,name,account_status' }))
+          .filter(account => account.account_status === 1 && /^act_\d+$/.test(account.id) && typeof account.name === 'string')
+          .map(account => ({ id: account.id.slice(4), name: account.name }));
+        if (!accounts.length) throw new Error('No active Meta ad accounts are accessible');
+        const authorization = encryptString(JSON.stringify({ purpose: 'ga4_instagram_spend', campaignId, actorId: verified.instagramActor,
+          accessToken, expiresAt: Date.now() + expiresIn * 1000, validUntil: Date.now() + 10 * 60000, accounts }));
+        return res.send(`<html><body><p>Choose your Instagram ad account in the app.</p><script>if(window.opener){window.opener.postMessage(${serializeOAuthPopupJson({ type: 'instagram_spend_auth_success', campaignId, accounts, authorization })},window.location.origin)}window.close()</script></body></html>`);
+      }
 
       // Get user's ad accounts
       const adAccountsResponse = await fetch(
@@ -24080,12 +24098,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
           <head><title>Authentication Error</title></head>
           <body style="font-family: Arial, sans-serif; text-align: center; padding: 50px;">
             <h2>Authentication Error</h2>
-            <p>${error.message || 'An unexpected error occurred'}</p>
+            <p>Authorization could not be completed. Return to the app and reconnect.</p>
             <script>
               if (window.opener) {
                 window.opener.postMessage({
                   type: 'meta_auth_error',
-                  error: '${error.message || 'Unknown error'}'
+                  error: ${serializeOAuthPopupJson(error.message || 'Unknown error')}
                 }, window.location.origin);
               }
               setTimeout(() => window.close(), 3000);
@@ -24291,6 +24309,114 @@ export async function registerRoutes(app: Express): Promise<Server> {
   /**
    * Get Instagram connection status
    */
+  app.get('/api/campaigns/:id/ga4/instagram-spend', async (req, res) => {
+    try {
+      if (!await ensureCampaignAccess(req as any, res as any, req.params.id)) return;
+      const connection = await storage.getInstagramConnection(req.params.id);
+      const sources = (await storage.getSpendSources(req.params.id, 'ga4')).filter(s => s.isActive !== false && s.sourceType === 'ad_platforms'
+        && JSON.parse(s.mappingConfig || '{}').platform === 'instagram');
+      const connected = !!connection?.spendOnly && connection.method === 'oauth' && !!connection.accessToken
+        && connection.sourceContractVersion === 'ga4_instagram_spend_v1' && connection.publisherPlatformFilter === 'instagram'
+        && !!connection.expiresAt && new Date(connection.expiresAt).getTime() > Date.now();
+      if (sources.length > 1) throw new Error('Multiple Instagram spend sources require review');
+      res.json({ connected, accountName: connected ? connection.adAccountName : null, accountId: connected ? connection.adAccountId : null,
+        source: sources[0] ? { id: sources[0].id, mappingConfig: sources[0].mappingConfig } : null,
+        conflict: !!connection && !connection.spendOnly });
+    } catch { res.status(503).json({ error: 'Instagram connection status is unavailable. Try again.' }); }
+  });
+
+  app.post('/api/campaigns/:id/ga4/instagram-spend/account', oauthRateLimiter, async (req, res) => {
+    try {
+      const campaign = await ensureCampaignAccess(req as any, res as any, req.params.id);
+      if (!campaign) return;
+      let pending: any;
+      try { pending = JSON.parse(decryptString(req.body?.authorization)); } catch { return res.status(400).json({ error: 'Instagram authorization is invalid. Reconnect.' }); }
+      const accountId = String(req.body?.accountId || '');
+      if (pending.purpose !== 'ga4_instagram_spend' || pending.campaignId !== campaign.id || pending.actorId !== String(getActorId(req as any) || '')
+        || !Number.isFinite(pending.validUntil) || pending.validUntil < Date.now() || !Number.isFinite(pending.expiresAt) || pending.expiresAt <= Date.now()
+        || !pending.accounts?.some((account: any) => account.id === accountId)) return res.status(400).json({ error: 'Instagram authorization is invalid or expired. Reconnect.' });
+      const { MetaGraphAPIClient } = await import('./services/meta-graph-api');
+      const account = await new MetaGraphAPIClient(pending.accessToken, 'v27.0').getAdAccount(accountId);
+      if (account?.id !== `act_${accountId}` || account.account_status !== 1 || account.currency !== campaign.currency) return res.status(400).json({ error: 'Select an active ad account in the campaign currency.' });
+      const current = await storage.getInstagramConnection(campaign.id);
+      await storage.saveInstagramSpendConnection(campaign.id, { campaignId: campaign.id, adAccountId: accountId, adAccountName: account.name,
+        accessToken: pending.accessToken, method: 'oauth', spendOnly: true, expiresAt: new Date(pending.expiresAt) }, current?.id || null);
+      res.json({ success: true });
+    } catch (error: any) { res.status(409).json({ error: error?.message || 'Could not connect Instagram spend' }); }
+  });
+
+  app.delete('/api/campaigns/:id/ga4/instagram-spend', async (req, res) => {
+    try {
+      if (!await ensureCampaignAccess(req as any, res as any, req.params.id)) return;
+      await storage.disconnectInstagramSpend(req.params.id);
+      await recalcCampaignSpend(req.params.id);
+      await recomputeGA4SpendBeforeResponse(req.params.id);
+      res.json({ success: true });
+    } catch (error: any) { res.status(409).json({ error: error?.message || 'Could not disconnect Instagram spend' }); }
+  });
+
+  const loadInstagramSpendReport = async (campaign: any, source: any, selectedCampaignIds?: string[]) => {
+    const connection = await storage.getInstagramConnection(campaign.id);
+    if (!connection?.spendOnly || connection.method !== 'oauth' || !connection.accessToken || connection.campaignId !== campaign.id
+      || connection.sourceContractVersion !== 'ga4_instagram_spend_v1' || connection.publisherPlatformFilter !== 'instagram'
+      || !connection.expiresAt || new Date(connection.expiresAt).getTime() <= Date.now()) throw new Error('Reconnect Instagram spend to continue');
+    const ga4 = (await storage.getGA4Connections(campaign.id)).filter(c => c.isActive !== false && c.propertyId);
+    if (ga4.length !== 1 || !ga4[0].importStartDate) throw new Error('A saved GA4 import date range is required');
+    const mapping = source ? JSON.parse(source.mappingConfig || '{}') : null;
+    if (mapping && (mapping.platform !== 'instagram' || mapping.adAccountId !== connection.adAccountId || mapping.connectionId !== connection.id
+      || mapping.publisherPlatform !== 'instagram' || mapping.version !== 1)) throw new Error('Instagram spend source no longer matches this connection');
+    const startDate = mapping?.startDate || String(ga4[0].importStartDate).slice(0, 10);
+    const endDate = getReportingDateWindow(1, campaign.reportingTimeZone).endDate;
+    const { MetaGraphAPIClient } = await import('./services/meta-graph-api');
+    const report = await new MetaGraphAPIClient(connection.accessToken, 'v27.0').getInstagramSpendReport({ adAccountId: connection.adAccountId,
+      startDate, endDate, currency: campaign.currency, timeZone: campaign.reportingTimeZone, selectedCampaignIds });
+    return { connection, report, ga4Connection: ga4[0] };
+  };
+
+  app.post('/api/campaigns/:id/ga4/instagram-spend/preview', importRateLimiter, async (req, res) => {
+    try {
+      const campaign = await ensureCampaignAccess(req as any, res as any, req.params.id);
+      if (!campaign) return;
+      const sources = (await storage.getSpendSources(campaign.id, 'ga4')).filter(s => s.isActive !== false && s.sourceType === 'ad_platforms' && JSON.parse(s.mappingConfig || '{}').platform === 'instagram');
+      if (sources.length > 1) throw new Error('Multiple Instagram spend sources require review');
+      const { report } = await loadInstagramSpendReport(campaign, sources[0]);
+      res.json({ success: true, campaigns: report.campaigns, currency: report.currency, timeZone: report.timeZone, startDate: report.startDate, endDate: report.endDate });
+    } catch (error: any) { res.status(409).json({ error: error?.message || 'Instagram spend could not be verified' }); }
+  });
+
+  app.post('/api/campaigns/:id/ga4/instagram-spend/process', importRateLimiter, requireCampaignAccessParamId, async (req, res) => {
+    try {
+      const campaign = await ensureCampaignAccess(req as any, res as any, req.params.id);
+      if (!campaign) return;
+      const input = z.object({ sourceId: z.string().min(1).optional(), selectedCampaignIds: z.array(z.string().regex(/^\d+$/)).min(1).max(200), expectedSourceMappingConfig: z.string().optional() }).parse(req.body);
+      const refreshWriteInput = getInternalGA4RefreshWriteInput(req);
+      if (refreshWriteInput.refreshScope && (!input.sourceId || input.expectedSourceMappingConfig === undefined)) throw new Error('GA4_REFRESH_TARGET_SCOPE_CHANGED');
+      if (refreshWriteInput.refreshScope) await storage.writeWithGA4RefreshOwnership(refreshWriteInput.refreshScope, async () => {});
+      const source = input.sourceId ? await storage.getSpendSource(campaign.id, input.sourceId, 'ga4') : null;
+      if (input.sourceId && (!source || source.isActive === false || source.sourceType !== 'ad_platforms' || JSON.parse(source.mappingConfig || '{}').platform !== 'instagram')) return res.status(404).json({ error: 'Instagram spend source not found' });
+      if (input.expectedSourceMappingConfig !== undefined && source?.mappingConfig !== input.expectedSourceMappingConfig) throw new Error('Instagram spend source changed. Reopen setup.');
+      if (refreshWriteInput.refreshScope && JSON.stringify(JSON.parse(source!.mappingConfig || '{}').selectedCampaignIds) !== JSON.stringify(input.selectedCampaignIds)) throw new Error('GA4_REFRESH_TARGET_SCOPE_CHANGED');
+      if (req.headers?.['x-import-request-id'] !== undefined && await prepareGa4FinancialImport(req, res, 'spend', 'ad_platforms', 'ga4', input.sourceId)) return;
+      const { connection, report, ga4Connection } = await loadInstagramSpendReport(campaign, source, input.selectedCampaignIds);
+      const mappingConfig = JSON.stringify({ platform: 'instagram', platformContext: 'ga4', version: 1, publisherPlatform: 'instagram',
+        connectionId: connection.id, adAccountId: connection.adAccountId, adAccountName: connection.adAccountName, selectedCampaignIds: input.selectedCampaignIds,
+        selectedCampaigns: report.campaigns.filter(c => input.selectedCampaignIds.includes(c.id)), startDate: report.startDate, endDate: report.endDate,
+        currency: report.currency, timeZone: report.timeZone, amount: report.amount, fetchedAt: new Date().toISOString() });
+      const saved = await storage.replaceSpendSourceWithRecords(campaign.id, source?.id || null, 'ad_platforms', 'ga4', {
+        ...((req as any)._ga4FinancialImport ? { id: (req as any)._ga4FinancialImport.id } : {}), campaignId: campaign.id, sourceType: 'ad_platforms', platformContext: 'ga4', displayName: 'Instagram',
+        currency: report.currency, mappingConfig, isActive: true,
+      }, report.records.map(record => ({ ...record, campaignId: campaign.id, sourceType: 'ad_platforms' })), source?.mappingConfig, { ...refreshWriteInput, instagramSpend: { campaign, connection, ga4Connection } });
+      let derivedValuesUpdated = true;
+      if (!refreshWriteInput.refreshScope) {
+        try { await recalcCampaignSpend(campaign.id); await recomputeGA4SpendBeforeResponse(campaign.id); } catch { derivedValuesUpdated = false; }
+      }
+      res.json({ success: true, sourceId: saved.id, totalSpend: report.amount, currency: report.currency, derivedValuesUpdated });
+    } catch (error: any) {
+      if ((req as any)._ga4FinancialImport && await replayGa4FinancialImport(req, res, error)) return;
+      res.status(409).json({ error: error?.message || 'Instagram spend could not be saved. Existing values have been retained.' });
+    }
+  });
+
   app.get("/api/instagram/:campaignId/connection", async (req, res) => {
     try {
       const { campaignId } = req.params;
@@ -24436,6 +24562,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!connection) {
         return res.status(404).json({ error: "Instagram connection not found" });
       }
+      if (connection.spendOnly) return res.status(409).json({ error: 'Manage Instagram spend from Total Spend → Sources.' });
 
       const selectedCampaignIdsRaw = (req.body as any)?.selectedCampaignIds;
       const selectedCampaignIds = Array.isArray(selectedCampaignIdsRaw)
@@ -24495,6 +24622,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!connection) {
         return res.status(404).json({ error: "Instagram connection not found" });
       }
+      if (connection.spendOnly) return res.status(409).json({ error: 'Disconnect Instagram spend from Total Spend → Add spend source → Instagram.' });
 
       const deleted = await storage.deleteInstagramConnection(parsedId.data);
       if (!deleted) {

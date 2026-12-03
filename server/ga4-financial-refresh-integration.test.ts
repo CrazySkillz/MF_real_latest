@@ -32,6 +32,19 @@ describe("owned financial scheduler integration", () => {
   });
   const run = (extra: any = {}) => runDailyAutoRefreshOnce("manual", { campaignId: campaign.id, financialSourcesOnly: true, deferDownstream: true, refreshScope: scope, ...extra });
 
+  it('refreshes only the saved Instagram selection on the existing owned financial pipeline', async () => {
+    const mappingConfig = JSON.stringify({ platform: 'instagram', selectedCampaignIds: ['11'], publisherPlatform: 'instagram' });
+    vi.mocked(storage.getSpendSources).mockResolvedValue([{ id: 'ig-source', campaignId: campaign.id, sourceType: 'ad_platforms', platformContext: 'ga4', mappingConfig, isActive: true }] as any);
+    const fetch = vi.fn(async (_url, options) => {
+      expect(JSON.parse(options.body)).toEqual({ sourceId: 'ig-source', selectedCampaignIds: ['11'], expectedSourceMappingConfig: mappingConfig });
+      expect(JSON.parse(options.headers['x-internal-ga4-refresh-scope'])).toEqual(scope);
+      return new Response(JSON.stringify({ success: true, totalSpend: 12.3 }), { status: 200 });
+    }); vi.stubGlobal('fetch', fetch);
+    const result = await run(); expect(result).toMatchObject({ providerJobsAttempted: 1, providerJobsSucceeded: 1, campaignErrors: 0 });
+    expect(fetch).toHaveBeenCalledTimes(1); expect(fetch.mock.calls[0][0]).toContain('/ga4/instagram-spend/process');
+    expect(storage.getCampaigns).not.toHaveBeenCalled();
+  });
+
   it("transports ownership and exact source state for all internal financial routes", async () => {
     const sources = [revenue("hubspot"), revenue("salesforce"), revenue("shopify")];
     vi.mocked(storage.getRevenueSources).mockResolvedValue(sources as any);

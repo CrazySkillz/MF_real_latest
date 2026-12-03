@@ -1,5 +1,5 @@
 {
-  "expectedCommit": "8ab756ba5ae5cb7a1cb45f066a78fd8270f56a89",
+  "expectedCommit": "7b419436a5c2a10891174b149d886029adafeb46",
   "files": [
     {
       "path": "client/src/components/AddRevenueWizardModal.tsx",
@@ -9,7 +9,7 @@
     {
       "path": "client/src/components/AddSpendWizardModal.tsx",
       "before": "1f37453680093d58621bc9fde5e5bc099af38a9252e9f0f3a49e447bac939bd0",
-      "after": "88f95507d7e305d4ea88ed04e5da338555e248af6d9abea090f9385fff1e82d4"
+      "after": "6fed93dda1e138270e459a9eadc55c377b74b6f21f9acd397d7d21f2316291d0"
     },
     {
       "path": "client/src/components/GA4ConnectionFlow.tsx",
@@ -69,7 +69,7 @@
     {
       "path": "server/auto-refresh-scheduler.ts",
       "before": "d644502695607a4452247fdd7d30a98263a4d7c016a9de397f930b6d995ac7c9",
-      "after": "65607fd2e54ce8ea8006b49cbcae6f7e409235cb72df0ae72cdc4bb0c8150f07"
+      "after": "4e143b126ed2b69b62e3209875ba7adbaa2cda7875db221c6103993d8c7d4880"
     },
     {
       "path": "server/ga4-daily-scheduler.ts",
@@ -104,7 +104,7 @@
     {
       "path": "server/routes-oauth.ts",
       "before": "0e143baad7f24581a5fd9e6136f683bf558aae37a5dd0d6d6ef047ed6d6c520e",
-      "after": "e596ecec8429cc72e3b5129e338b7b385b09ca179ce3706286e6f041246480bc"
+      "after": "dc90592d9c5ba9fc3d631bc5845b317a5c853ebea00d0b1bf3a025f339185758"
     },
     {
       "path": "server/scheduler.ts",
@@ -204,7 +204,7 @@
     {
       "path": "shared/ga4-insights.ts",
       "before": "a149fd7be1992b616474d370b33681bb4576ab0ccdc996854fa9f94dfbfbbf84",
-      "after": "94d2905ed2f443ae5811d43f87e7b12c8dc9e9480f0fd18b007df102b9a2095c"
+      "after": "ea1fe2f65a3f512de6ce8b781dca416a67a0bd029f0305de11ec6fb0caaa525b"
     },
     {
       "path": "client/src/lib/performance-recommended-actions.ts",
@@ -249,7 +249,7 @@
     {
       "path": "server/storage.ts",
       "before": "37c95feaec64ffe933cad258c82b84e137646152f64a36ef3267cd5e45e3a4f1",
-      "after": "5f9351280b0dfda9d46a0d42f3b28cca59ba927fcddf191cef2c9b26e9fe1a21"
+      "after": "0dba83078f77c4899267f7061932f34f0489e9007c951c5aed10a9dc5423219d"
     },
     {
       "path": "server/utils/shopify-provider.ts",
@@ -275,6 +275,16 @@
       "path": "client/src/lib/financial-executive-actions.ts",
       "before": "3569a00e8389ae92b8e6dd88aa5e9ee983b64dafc0031e60605236b87552cd0a",
       "after": "f6f0937921ebcf34a62685e173b5f0204b4d69b56cc1e259acc8f3a5146b2eb5"
+    },
+    {
+      "path": "client/src/components/InstagramSpendSetup.tsx",
+      "before": "4de7a894f774cf54d7e3af7d1472d8adfc73ce0cc5017be7fb119a1f7ed0066a",
+      "after": "4de7a894f774cf54d7e3af7d1472d8adfc73ce0cc5017be7fb119a1f7ed0066a"
+    },
+    {
+      "path": "server/services/meta-graph-api.ts",
+      "before": "480e94818c6447070fd883e38fc532c26d7444ca2980087ccebff03fd7c45bdc",
+      "after": "b5c654f69f1613a0d6d1dc455d485ae176a27f4c20ab0365c7407f3b70d9ae3d"
     }
   ],
   "equivalentCommits": []

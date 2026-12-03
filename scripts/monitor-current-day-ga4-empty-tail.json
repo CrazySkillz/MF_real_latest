@@ -1,5 +1,5 @@
 {
-  "expectedCommit": "031dbe61c75d9e94ed61efe542e9bf9decc72e85",
+  "expectedCommit": "5d5fe37220469a292c7e673c41a127de67abfefc",
   "files": [
     {
       "path": "client/src/components/AddRevenueWizardModal.tsx",
@@ -104,7 +104,7 @@
     {
       "path": "server/routes-oauth.ts",
       "before": "0e143baad7f24581a5fd9e6136f683bf558aae37a5dd0d6d6ef047ed6d6c520e",
-      "after": "dc90592d9c5ba9fc3d631bc5845b317a5c853ebea00d0b1bf3a025f339185758"
+      "after": "39cebff1d751c0ba862e98b01e6d76e6626bd564dcae1b5f709b96e103a54eab"
     },
     {
       "path": "server/scheduler.ts",
@@ -284,7 +284,7 @@
     {
       "path": "server/services/meta-graph-api.ts",
       "before": "480e94818c6447070fd883e38fc532c26d7444ca2980087ccebff03fd7c45bdc",
-      "after": "b5c654f69f1613a0d6d1dc455d485ae176a27f4c20ab0365c7407f3b70d9ae3d"
+      "after": "e1fd0ebb5d9c9ef2edebb46b1ce5bcb65947ffeb7e0ee365a4368cf5ae36687d"
     }
   ],
   "equivalentCommits": []

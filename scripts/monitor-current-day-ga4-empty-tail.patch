@@ -14326,3 +14326,46 @@ index 7e8faf07..14a89f08 100644
          throw new Error("Spend source is outside the current GA4 Insights release scope");
        }
      }
+
+diff --git a/server/routes-oauth.ts b/server/routes-oauth.ts
+index 81660267..1ce1aa6d 100644
+--- a/server/routes-oauth.ts
++++ b/server/routes-oauth.ts
+@@ -24336,7 +24336,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
+         || !Number.isFinite(pending.validUntil) || pending.validUntil < Date.now() || !Number.isFinite(pending.expiresAt) || pending.expiresAt <= Date.now()
+         || !pending.accounts?.some((account: any) => account.id === accountId)) return res.status(400).json({ error: 'Instagram authorization is invalid or expired. Reconnect.' });
+       const { MetaGraphAPIClient } = await import('./services/meta-graph-api');
+-      const account = await new MetaGraphAPIClient(pending.accessToken, 'v27.0').getAdAccount(accountId);
++      const account = await new MetaGraphAPIClient(pending.accessToken, 'v27.0').getInstagramSpendAccount(accountId);
+       if (account?.id !== `act_${accountId}` || account.account_status !== 1 || account.currency !== campaign.currency) return res.status(400).json({ error: 'Select an active ad account in the campaign currency.' });
+       const current = await storage.getInstagramConnection(campaign.id);
+       await storage.saveInstagramSpendConnection(campaign.id, { campaignId: campaign.id, adAccountId: accountId, adAccountName: account.name,
+
+diff --git a/server/services/meta-graph-api.ts b/server/services/meta-graph-api.ts
+index b6402251..a3e8100f 100644
+--- a/server/services/meta-graph-api.ts
++++ b/server/services/meta-graph-api.ts
+@@ -202,6 +202,14 @@ export class MetaGraphAPIClient {
+ 
+   // Spend-only reads deliberately use their own validated, fully paginated path.
+   // They do not change the retained Meta/Instagram analytics response contracts.
++  async getInstagramSpendAccount(adAccountId: string): Promise<any> {
++    await this.rateLimit();
++    const response = await this.axiosInstance.get(`/act_${adAccountId}`, {
++      params: { access_token: this.accessToken, fields: 'id,name,account_status,currency,timezone_name' },
++    });
++    return response.data;
++  }
++
+   async getInstagramSpendRows(path: string, params: Record<string, any> = {}): Promise<any[]> {
+     if (!this.instagramSpendDeadline) this.instagramSpendDeadline = Date.now() + 90000;
+     const rows: any[] = [], cursors = new Set<string>();
+@@ -227,7 +235,7 @@ export class MetaGraphAPIClient {
+     const validDate = (date: string) => /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(Date.parse(date)) && new Date(date).toISOString().slice(0, 10) === date;
+     if (!/^\d+$/.test(input.adAccountId) || !validDate(input.startDate) || !validDate(input.endDate) || input.startDate > input.endDate
+       || (Date.parse(input.endDate) - Date.parse(input.startDate)) / 86400000 > 1095) throw new Error("Instagram spend requires a valid imported date range of at most three years");
+-    const account = await this.getAdAccount(input.adAccountId);
++    const account = await this.getInstagramSpendAccount(input.adAccountId);
+     if (account?.id !== `act_${input.adAccountId}` || account.currency !== input.currency) throw new Error("Instagram ad-account currency must match the campaign currency; automatic currency conversion is not supported");
+     const zone = (value: string) => new Intl.DateTimeFormat('en', { timeZone: value }).resolvedOptions().timeZone;
+     if (!account.timezone_name || zone(account.timezone_name) !== zone(input.timeZone)) throw new Error("Instagram ad-account time zone must match the campaign reporting time zone to keep daily spend aligned");

@@ -363,6 +363,8 @@ Historical deployed candidate evidence captured on `2026-08-13`:
 
 The table paginates its available saved rows in the browser, 20 per page, with a dynamic visible range and Previous/Next controls. Changing pages does not fetch GA4 data or change row order, calculations, provider limits, or PDF output. Campaign/property/import-window changes reset to the first page; fewer rows clamp the page to the last available page.
 
+December 3 cutoff correction: provider `limit` is a request page size, not a cap on saved Landing Pages. Both session-campaign and exact UTM fallback imports follow stable provider ordering and offsets through the complete row count (maximum 100,000), rejecting missing continuation pages, changing counts, duplicate usable row keys and provider quality restrictions. Blank/`(not set)` pages remain excluded after retrieval. The saved Overview API returns every saved row; browser pagination still shows 20 per page and both PDF builders receive all rows. Native conversion rates, filters and history-limit rules are unchanged. Existing truncated snapshots require a verified targeted repair or a later successful scheduled import; this correction alone does not certify the complete Overview.
+
 November 10 correction: the user requested real GA4 Landing Pages values, superseding the October 28 Promo presentation exception. The corrected Overview renders only saved provider rows; it does not allocate Summary traffic or conversions to invented pages. Deployment and direct-provider evidence are tracked in `docs/fixes/ga4-landing-pages-native-data.md`.
 
 Columns:

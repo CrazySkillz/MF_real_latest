@@ -13481,7 +13481,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           endDate: snapshot.windowEnd,
           ...(validationReadOnly ? { validationReadOnly: true } : {}),
           ...result,
-          rows: (Array.isArray(result?.rows) ? result.rows : []).slice(0, limit),
+          rows: Array.isArray(result?.rows) ? result.rows : [],
           lastUpdated: snapshot.updatedAt,
         });
       }

@@ -14416,3 +14416,43 @@ index 99ef09ad..d718509f 100644
          ne(ga4RefreshWork.status, 'completed'), gte(ga4RefreshWork.dueAt, dueAt), sql`${ga4RefreshWork.dueAt} <= clock_timestamp()`,
        )).limit(1);
        return Boolean(work);
+
+diff --git a/server/analytics.ts b/server/analytics.ts
+index e74cbe93..f0caba93 100644
+--- a/server/analytics.ts
++++ b/server/analytics.ts
+@@ -424,6 +424,7 @@ export class GoogleAnalytics4Service {
+           if (rows.length >= pageSize) throw incompletePaginationError('provider rowCount is unavailable');
+           return parseRows(firstPage, revenueMetric, parseUtmFromPageLocation);
+         }
++        if (!Number.isSafeInteger(expectedRows) || expectedRows < 0) throw incompletePaginationError('provider rowCount is not a nonnegative integer');
+         if (expectedRows > 100000) {
+           throw incompletePaginationError(`rowCount ${expectedRows} exceeds safe maximum 100000`);
+         }
+@@ -538,10 +539,10 @@ export class GoogleAnalytics4Service {
+     };
+ 
+     const fetchWindow = async (accessToken: string) => {
+-      let base = await fetchRows(accessToken, campaignDimensionFilter, false, limit, 'sessions');
++      let base = await fetchRows(accessToken, campaignDimensionFilter, false, limit, 'sessions', true);
+       if (base.rows.length === 0 && pageLocationCampaignFilter) {
+         // Keep GA4's landing-page dimension; use the exact saved UTM scope when session campaign attribution is absent.
+-        base = await fetchRows(accessToken, pageLocationCampaignFilter, false, limit, 'sessions');
++        base = await fetchRows(accessToken, pageLocationCampaignFilter, false, limit, 'sessions', true);
+       }
+       assertUniqueBaseRows(base);
+       return supplementFromConversionFallback(accessToken, base);
+
+diff --git a/server/routes-oauth.ts b/server/routes-oauth.ts
+index 1ce1aa6d..07eb1000 100644
+--- a/server/routes-oauth.ts
++++ b/server/routes-oauth.ts
+@@ -13481,7 +13481,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
+           endDate: snapshot.windowEnd,
+           ...(validationReadOnly ? { validationReadOnly: true } : {}),
+           ...result,
+-          rows: (Array.isArray(result?.rows) ? result.rows : []).slice(0, limit),
++          rows: Array.isArray(result?.rows) ? result.rows : [],
+           lastUpdated: snapshot.updatedAt,
+         });
+       }

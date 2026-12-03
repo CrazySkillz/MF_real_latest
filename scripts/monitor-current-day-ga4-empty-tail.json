@@ -1,5 +1,5 @@
 {
-  "expectedCommit": "9f816ada776be8013d7013252a480298bf23cc10",
+  "expectedCommit": "aeacf67d571e2953d2fef0ef3b173bed43d3ac7a",
   "files": [
     {
       "path": "client/src/components/AddRevenueWizardModal.tsx",
@@ -64,7 +64,7 @@
     {
       "path": "server/analytics.ts",
       "before": "92c0c5732625799ca64d39e25bd4cb8b924035f1cce5fc5104880802d9b7bf8a",
-      "after": "7ff0cb941ae82287c76be849f14e6adb5221e7c8326665a767a913c2a755f382"
+      "after": "1943e84cc1cca7c3b9336635ab1db601a8e311b40b87ee2bf7629dbe30348f0e"
     },
     {
       "path": "server/auto-refresh-scheduler.ts",
@@ -104,7 +104,7 @@
     {
       "path": "server/routes-oauth.ts",
       "before": "0e143baad7f24581a5fd9e6136f683bf558aae37a5dd0d6d6ef047ed6d6c520e",
-      "after": "39cebff1d751c0ba862e98b01e6d76e6626bd564dcae1b5f709b96e103a54eab"
+      "after": "3dabff7c9963d809bd6d36899829836dd403c6e13b3d694b46aeb3bfd1754ccc"
     },
     {
       "path": "server/scheduler.ts",

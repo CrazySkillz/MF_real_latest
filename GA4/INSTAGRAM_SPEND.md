@@ -25,6 +25,8 @@ This is a GA4 financial source, not a new Connected Platform. It uses `instagram
 
 ## Evidence and limits (2026-12-03)
 
+The first real authorization exposed an unnecessary `business` field in the shared ad-account read, which Meta rejects without `business_management`. Instagram spend now reads only account identity, name, status, currency and time zone with its existing `ads_read` scope. Account selection and preview/save/scheduled reads use this narrow request; the legacy Meta account request is unchanged. The permission regression reproduces the rejection and verifies successful spend reads without broadening permissions. Real authorization and amount reconciliation still require a connected user account.
+
 Focused provider/route tests exercise publisher filtering, annual windows, pagination, invalid facts, currency/time-zone mismatches, authorization scope, source identity, provider failures and scheduled ownership. Isolated PostgreSQL tests exercise atomic replacement, stale-input rejection, source isolation, encrypted credentials, disconnect and rollback. Desktop tests execute the actual wizard with intercepted HTTP to check order, Back, edit selection, save, disconnect cancellation and preview error recovery. Existing Google Ads and spend publication tests cover adjacent behavior.
 
 Release and live unchanged-data/schedule evidence is recorded in `audit-temp/instagram-spend-20261203`. No live Instagram account is selected or imported by these checks. Real Meta account authorization, permissions/app-review availability, actual provider amount reconciliation and a natural scheduled refresh remain to be verified after a user connects an account. Passing fixture tests does not certify those external paths.

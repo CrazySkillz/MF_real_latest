@@ -202,6 +202,14 @@ export class MetaGraphAPIClient {
 
   // Spend-only reads deliberately use their own validated, fully paginated path.
   // They do not change the retained Meta/Instagram analytics response contracts.
+  async getInstagramSpendAccount(adAccountId: string): Promise<any> {
+    await this.rateLimit();
+    const response = await this.axiosInstance.get(`/act_${adAccountId}`, {
+      params: { access_token: this.accessToken, fields: 'id,name,account_status,currency,timezone_name' },
+    });
+    return response.data;
+  }
+
   async getInstagramSpendRows(path: string, params: Record<string, any> = {}): Promise<any[]> {
     if (!this.instagramSpendDeadline) this.instagramSpendDeadline = Date.now() + 90000;
     const rows: any[] = [], cursors = new Set<string>();
@@ -227,7 +235,7 @@ export class MetaGraphAPIClient {
     const validDate = (date: string) => /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(Date.parse(date)) && new Date(date).toISOString().slice(0, 10) === date;
     if (!/^\d+$/.test(input.adAccountId) || !validDate(input.startDate) || !validDate(input.endDate) || input.startDate > input.endDate
       || (Date.parse(input.endDate) - Date.parse(input.startDate)) / 86400000 > 1095) throw new Error("Instagram spend requires a valid imported date range of at most three years");
-    const account = await this.getAdAccount(input.adAccountId);
+    const account = await this.getInstagramSpendAccount(input.adAccountId);
     if (account?.id !== `act_${input.adAccountId}` || account.currency !== input.currency) throw new Error("Instagram ad-account currency must match the campaign currency; automatic currency conversion is not supported");
     const zone = (value: string) => new Intl.DateTimeFormat('en', { timeZone: value }).resolvedOptions().timeZone;
     if (!account.timezone_name || zone(account.timezone_name) !== zone(input.timeZone)) throw new Error("Instagram ad-account time zone must match the campaign reporting time zone to keep daily spend aligned");

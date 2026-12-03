@@ -44,7 +44,7 @@ describe("GA4 Insights authentication and tenant scope", () => {
     }
   });
 
-  it("does not let the Insights certification redefine the Overview source chooser", () => {
+  it("keeps the approved Overview source choices, including Instagram spend before Google Ads", () => {
     const modal = readFileSync(join(process.cwd(), "client", "src", "components", "AddSpendWizardModal.tsx"), "utf8");
     const selectStart = modal.indexOf('{step === "select" && (');
     const selectEnd = modal.indexOf('{step === "ad_platform" && (', selectStart);
@@ -52,8 +52,9 @@ describe("GA4 Insights authentication and tenant scope", () => {
 
     expect(currentReleaseChooser).toContain("Google Ads");
     expect(currentReleaseChooser).not.toContain("LinkedIn");
-    expect(currentReleaseChooser).not.toContain("Meta");
-    expect(currentReleaseChooser).not.toContain("Instagram");
+    expect(currentReleaseChooser).not.toContain('setSelectedPlatform("meta")');
+    expect(currentReleaseChooser.indexOf('setStep(\'instagram\')')).toBeGreaterThan(-1);
+    expect(currentReleaseChooser.indexOf('>Instagram</CardTitle>')).toBeLessThan(currentReleaseChooser.indexOf('Google Ads'));
   });
 
   it("fails closed for ownerless and other-owner campaigns", () => {

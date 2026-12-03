@@ -1,0 +1,147 @@
+import { beforeEach, afterEach, describe, it, expect, vi } from 'vitest';
+import { MetaGraphAPIClient } from './services/meta-graph-api';
+import { readFileSync } from 'node:fs';
+import ts from 'typescript';
+import { z } from 'zod';
+import { assertGA4InsightsFinancialCurrencyScope } from '../shared/ga4-insights';
+
+const input = { adAccountId: '123', startDate: '2026-11-01', endDate: '2026-11-02', currency: 'EUR', timeZone: 'Europe/London', selectedCampaignIds: ['11'] };
+const fact = (extra: any = {}) => ({ campaign_id: '11', campaign_name: 'Coffee', account_currency: 'EUR', publisher_platform: 'instagram', date_start: '2026-11-01', date_stop: '2026-11-01', spend: '12.30', ...extra });
+function clientFixture() {
+  const client = new MetaGraphAPIClient('private-token', 'v27.0');
+  (client as any).rateLimitDelay = 0;
+  const get = vi.fn(async (path: string) => path === '/act_123' ? { data: { id: 'act_123', currency: 'EUR', timezone_name: 'Europe/London' } }
+    : { data: { data: path.endsWith('/campaigns') ? [{ id: '11', name: 'Coffee' }, { id: '22', name: 'Other' }] : [fact()] } });
+  (client as any).axiosInstance.get = get;
+  return { client, get };
+}
+describe('Instagram spend provider scope', () => {
+  afterEach(() => vi.restoreAllMocks());
+  it('uses Instagram-only daily account Insights, exact currency and selected campaigns, including verified zero days', async () => {
+    const { client, get } = clientFixture();
+    const result = await client.getInstagramSpendReport(input);
+    expect(result.amount).toBe(12.3); expect(result.records.map(r => r.spend)).toEqual(['12.30', '0.00']);
+    const params = (get.mock.calls.at(-1) as any)[1].params;
+    expect(params.breakdowns).toBe('publisher_platform'); expect(params.time_increment).toBe(1);
+    expect(JSON.parse(params.filtering)).toEqual([{ field: 'publisher_platform', operator: 'IN', value: ['instagram'] }, { field: 'campaign.id', operator: 'IN', value: ['11'] }]);
+  });
+  it('reads every page using cursors without following untrusted next URLs', async () => {
+    const { client, get } = clientFixture();
+    get.mockResolvedValueOnce({ data: { data: [{ id: 'first' }], paging: { next: 'https://untrusted.invalid', cursors: { after: 'page-2' } } } } as any);
+    get.mockResolvedValueOnce({ data: { data: [{ id: 'second' }] } } as any);
+    expect(await client.getInstagramSpendRows('/me/adaccounts')).toHaveLength(2);
+    expect(get.mock.calls.map(c => c[0])).toEqual(['/me/adaccounts', '/me/adaccounts']);
+    expect((get.mock.calls[1] as any)[1].params.after).toBe('page-2');
+  });
+  it.each([{ publisher_platform: 'facebook' }, { campaign_id: '22' }, { account_currency: 'USD' }, { date_start: '2026-10-31' }, { date_stop: '2026-11-02' }, { spend: '' }, { spend: '-1' }, { spend: 'NaN' }, { spend: null }])('rejects invalid facts %j', async bad => {
+    const { client, get } = clientFixture(); const fallback = get.getMockImplementation()!;
+    get.mockImplementation(async (path: string, ...args: any[]) => path.endsWith('/insights') ? { data: { data: [fact(bad)] } } as any : fallback(path));
+    await expect(client.getInstagramSpendReport(input)).rejects.toThrow();
+  });
+  it.each(['currency', 'timezone_name'])('rejects account %s mismatch', async key => {
+    const { client, get } = clientFixture(); get.mockResolvedValueOnce({ data: { id: 'act_123', currency: 'EUR', timezone_name: 'Europe/London', [key]: key === 'currency' ? 'USD' : 'America/New_York' } } as any);
+    await expect(client.getInstagramSpendReport(input)).rejects.toThrow(); expect(get).toHaveBeenCalledTimes(1);
+  });
+  it('does not publish a partial report on duplicate rows or failed later pages', async () => {
+    const { client, get } = clientFixture();
+    vi.spyOn(client, 'getInstagramSpendRows').mockResolvedValueOnce([{ id: '11', name: 'Coffee' }]).mockResolvedValueOnce([fact(), fact()]);
+    await expect(client.getInstagramSpendReport(input)).rejects.toThrow();
+    vi.restoreAllMocks(); get.mockResolvedValueOnce({ data: { data: [], paging: { next: 'next', cursors: { after: 'two' } } } } as any).mockRejectedValueOnce(new Error('provider failed'));
+    await expect(client.getInstagramSpendRows('/me/adaccounts')).rejects.toThrow('provider failed');
+  });
+  it('covers an entire annual range with adjacent bounded requests', async () => {
+    const { client } = clientFixture(); const ranges: any[] = [];
+    vi.spyOn(client, 'getInstagramSpendRows').mockImplementation(async (path, params) => {
+      if (path.endsWith('/campaigns')) return [{ id: '11', name: 'Coffee' }];
+      ranges.push(JSON.parse(params!.time_range)); return [];
+    });
+    const result = await client.getInstagramSpendReport({ ...input, startDate: '2025-11-03' });
+    expect(result.records).toHaveLength(365); expect(result.amount).toBe(0); expect(ranges).toHaveLength(12);
+    expect(ranges[0].since).toBe('2025-11-03'); expect(ranges.at(-1).until).toBe('2026-11-02');
+    ranges.slice(1).forEach((range, i) => expect(Date.parse(range.since) - Date.parse(ranges[i].until)).toBe(86400000));
+  });
+  it('only enables Instagram spend in GA4 financial validation, preserving other source exclusions', () => {
+    const source = (platform: string) => ({ sourceType: 'ad_platforms', currency: 'EUR', mappingConfig: JSON.stringify({ platform }) });
+    expect(() => assertGA4InsightsFinancialCurrencyScope({ currency: 'EUR' }, [source('instagram')], 'EUR', 'Spend')).not.toThrow();
+    expect(() => assertGA4InsightsFinancialCurrencyScope({ currency: 'EUR' }, [source('meta')], 'EUR', 'Spend')).toThrow();
+  });
+});
+
+const routes = readFileSync('server/routes-oauth.ts', 'utf8');
+const section = routes.slice(routes.indexOf("  app.get('/api/campaigns/:id/ga4/instagram-spend'"), routes.indexOf('  app.get("/api/instagram/:campaignId/connection"'));
+function routeFixture() {
+  const handlers: Record<string, any> = {}, campaign = { id: 'campaign-a', ownerId: 'owner-a', currency: 'EUR', reportingTimeZone: 'Europe/London' };
+  const connection = { id: 'connection-a', campaignId: campaign.id, spendOnly: true, method: 'oauth', accessToken: 'secret', sourceContractVersion: 'ga4_instagram_spend_v1', publisherPlatformFilter: 'instagram', adAccountId: '123', expiresAt: new Date('2030-01-01') };
+  const storage: any = { getInstagramConnection: vi.fn(async () => connection), getGA4Connections: vi.fn(async () => [{ isActive: true, propertyId: '123', importStartDate: '2025-11-03' }]),
+    getSpendSources: vi.fn(async () => []), getSpendSource: vi.fn(async () => null), replaceSpendSourceWithRecords: vi.fn(async () => ({ id: 'source-a' })), writeWithGA4RefreshOwnership: vi.fn(), disconnectInstagramSpend: vi.fn(), saveInstagramSpendConnection: vi.fn() };
+  const report = { amount: 12.3, currency: 'EUR', timeZone: 'Europe/London', startDate: '2025-11-03', endDate: '2026-11-02', campaigns: [{ id: '11', name: 'Coffee', spend: 12.3 }], records: [{ date: '2026-11-01', spend: '12.30', currency: 'EUR' }] };
+  const provider = vi.fn(async () => report), recalc = vi.fn(), recompute = vi.fn();
+  const pending = { purpose: 'ga4_instagram_spend', campaignId: campaign.id, actorId: 'owner-a', validUntil: Date.now() + 600000, expiresAt: Date.now() + 600000, accessToken: 'secret', accounts: [{ id: '123' }] };
+  const account = vi.fn(async () => ({ id: 'act_123', name: 'Coffee ads', account_status: 1, currency: 'EUR' }));
+  const access = vi.fn(async () => campaign), metadata = vi.fn(() => ({}));
+  const app = Object.fromEntries(['get', 'post', 'delete'].map(method => [method, (url: string, ...callbacks: any[]) => { handlers[`${method} ${url}`] = callbacks.at(-1); }]));
+  const deps: any = { app, storage, z, ensureCampaignAccess: access, importRateLimiter: null, oauthRateLimiter: null, requireCampaignAccessParamId: null,
+    getInternalGA4RefreshWriteInput: metadata, getReportingDateWindow: () => ({ endDate: '2026-11-02' }), getActorId: () => 'owner-a',
+    prepareGa4FinancialImport: vi.fn(async () => false), replayGa4FinancialImport: vi.fn(async () => false), recalcCampaignSpend: recalc, recomputeGA4SpendBeforeResponse: recompute,
+    decryptString: () => JSON.stringify(pending), require: () => ({ MetaGraphAPIClient: class { getInstagramSpendReport = provider; getAdAccount = account; } }) };
+  new Function(...Object.keys(deps), ts.transpileModule(section, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText)(...Object.values(deps));
+  async function invoke(path = '/process', body: any = { selectedCampaignIds: ['11'] }, method = 'post') {
+    const res: any = { code: 200, status: vi.fn(function(this: any, code) { this.code = code; return this; }), json: vi.fn(function(this: any, data) { this.data = data; return this; }) };
+    await handlers[`${method} /api/campaigns/:id/ga4/instagram-spend${path}`]({ params: { id: campaign.id }, body, headers: {} }, res); return res;
+  }
+  return { handlers, storage, provider, recalc, recompute, access, metadata, campaign, connection, report, invoke, pending, account };
+}
+describe('Instagram spend lifecycle routes', () => {
+  it('saves only the authorized account after checking provider account status and currency', async () => {
+    const f = routeFixture(); expect((await f.invoke('/account', { accountId: '123', authorization: 'encrypted' })).code).toBe(200);
+    expect(f.storage.saveInstagramSpendConnection).toHaveBeenCalledWith('campaign-a', expect.objectContaining({ method: 'oauth', spendOnly: true, adAccountId: '123', accessToken: 'secret' }), 'connection-a');
+    expect(f.provider).not.toHaveBeenCalled(); expect(f.recalc).not.toHaveBeenCalled();
+  });
+  it.each(['actorId', 'campaignId', 'purpose', 'validUntil', 'expiresAt', 'accounts'])('rejects invalid authorization %s without provider access or writes', async key => {
+    const f = routeFixture(); (f.pending as any)[key] = key === 'accounts' ? [] : ['validUntil', 'expiresAt'].includes(key) ? 0 : 'different';
+    expect((await f.invoke('/account', { accountId: '123', authorization: 'encrypted' })).code).toBe(400);
+    expect(f.account).not.toHaveBeenCalled(); expect(f.storage.saveInstagramSpendConnection).not.toHaveBeenCalled();
+  });
+  it('rejects mismatched provider account currency before persisting a connection', async () => {
+    const f = routeFixture(); f.account.mockResolvedValue({ id: 'act_123', name: 'Ads', account_status: 1, currency: 'USD' });
+    expect((await f.invoke('/account', { accountId: '123', authorization: 'encrypted' })).code).toBe(400); expect(f.storage.saveInstagramSpendConnection).not.toHaveBeenCalled();
+  });
+  it('materializes provider-derived dated money and ignores client supplied amount', async () => {
+    const f = routeFixture(); const response = await f.invoke('/process', { selectedCampaignIds: ['11'], amount: 9999 });
+    expect(response.code).toBe(200); expect(response.data.totalSpend).toBe(12.3);
+    const args = f.storage.replaceSpendSourceWithRecords.mock.calls[0];
+    expect(args.slice(0, 4)).toEqual(['campaign-a', null, 'ad_platforms', 'ga4']); expect(args[5][0].spend).toBe('12.30');
+    expect(JSON.parse(args[4].mappingConfig)).toMatchObject({ platform: 'instagram', selectedCampaignIds: ['11'], publisherPlatform: 'instagram' });
+    expect(args[7].instagramSpend.connection.id).toBe('connection-a'); expect(f.recompute).toHaveBeenCalledTimes(1);
+  });
+  it('checks access before any connection read, provider call or mutation', async () => {
+    const f = routeFixture(); f.access.mockResolvedValue(null as any);
+    await f.invoke(); expect(f.storage.getInstagramConnection).not.toHaveBeenCalled(); expect(f.provider).not.toHaveBeenCalled(); expect(f.storage.replaceSpendSourceWithRecords).not.toHaveBeenCalled();
+  });
+  it.each(['foreign source', 'test connection', 'expired connection', 'provider failure', 'missing history'])('preserves values on %s', async issue => {
+    const f = routeFixture(); let body: any = { selectedCampaignIds: ['11'] };
+    if (issue === 'foreign source') body.sourceId = 'foreign';
+    if (issue === 'test connection') f.connection.method = 'test_mode';
+    if (issue === 'expired connection') f.connection.expiresAt = new Date(0);
+    if (issue === 'provider failure') f.provider.mockRejectedValue(new Error('rate limit'));
+    if (issue === 'missing history') f.storage.getGA4Connections.mockResolvedValue([]);
+    const res = await f.invoke('/process', body); expect(res.code).toBeGreaterThanOrEqual(400); expect(f.storage.replaceSpendSourceWithRecords).not.toHaveBeenCalled(); expect(f.recompute).not.toHaveBeenCalled();
+  });
+  it('passes saved selection, exact mapping and scheduler ownership to atomic replacement without re-running downstream jobs', async () => {
+    const f = routeFixture(); const mappingConfig = JSON.stringify({ platform: 'instagram', version: 1, connectionId: 'connection-a', adAccountId: '123', publisherPlatform: 'instagram', selectedCampaignIds: ['11'], startDate: '2025-11-03' });
+    f.storage.getSpendSource.mockResolvedValue({ id: 'source-a', sourceType: 'ad_platforms', mappingConfig });
+    const scope = { campaignId: 'campaign-a', work: { id: 'work', leaseToken: 'private' } }; f.metadata.mockReturnValue({ refreshScope: scope });
+    const res = await f.invoke('/process', { sourceId: 'source-a', selectedCampaignIds: ['11'], expectedSourceMappingConfig: mappingConfig });
+    expect(res.code).toBe(200); expect(f.storage.replaceSpendSourceWithRecords.mock.calls[0][6]).toBe(mappingConfig);
+    expect(f.storage.replaceSpendSourceWithRecords.mock.calls[0][7].refreshScope).toBe(scope); expect(f.recompute).not.toHaveBeenCalled();
+    const stale = await f.invoke('/process', { sourceId: 'source-a', selectedCampaignIds: ['22'], expectedSourceMappingConfig: mappingConfig });
+    expect(stale.code).toBe(409); expect(f.storage.replaceSpendSourceWithRecords).toHaveBeenCalledTimes(1);
+  });
+  it('preview and status do not write data, expose tokens, or call GA4', async () => {
+    const f = routeFixture(); const status = await f.invoke('', {}, 'get'); expect(JSON.stringify(status.data)).not.toContain('secret');
+    await f.invoke('/preview', {}); expect(f.storage.replaceSpendSourceWithRecords).not.toHaveBeenCalled(); expect(f.recalc).not.toHaveBeenCalled();
+  });
+  it('disconnect is owner-checked and scoped to the Instagram spend storage operation', async () => {
+    const f = routeFixture(); await f.invoke('', {}, 'delete'); expect(f.storage.disconnectInstagramSpend).toHaveBeenCalledWith('campaign-a'); expect(f.recompute).toHaveBeenCalledTimes(1);
+  });
+});

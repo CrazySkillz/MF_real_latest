@@ -1,0 +1,91 @@
+import { beforeAll, beforeEach, afterAll, describe, it, expect, vi } from 'vitest';
+import { randomUUID } from 'node:crypto';
+import { Pool } from 'pg';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import { getTableColumns, getTableName, SQL } from 'drizzle-orm';
+import { PgDialect } from 'drizzle-orm/pg-core';
+import * as schema from '../shared/schema';
+const database = vi.hoisted(() => ({ current: null as any }));
+vi.mock('./db', () => ({ get db() { return database.current; }, pool: null }));
+import { DatabaseStorage } from './storage';
+const url = process.env.GA4_TEST_DATABASE_URL || '';
+if (url) { const u = new URL(url); if (u.hostname !== '127.0.0.1' || u.pathname !== '/ga4_alignment_test' || u.search || process.env.DATABASE_URL) throw new Error('Isolated local test database required'); }
+const schemaName = `instagram_spend_${randomUUID().replaceAll('-', '')}`;
+const tables = [schema.campaigns, schema.instagramConnections, schema.ga4Connections, schema.spendSources, schema.spendRecords, schema.ga4RefreshWork];
+const storage = new DatabaseStorage(); let admin: Pool, pool: Pool, created = false;
+const mapping = JSON.stringify({ platform: 'instagram', version: 1, selectedCampaignIds: ['11'] });
+const source = { campaignId: 'a', sourceType: 'ad_platforms', platformContext: 'ga4', displayName: 'Instagram', currency: 'EUR', mappingConfig: mapping, isActive: true };
+async function guard() { return { instagramSpend: { campaign: await storage.getCampaign('a'), connection: await storage.getInstagramConnection('a'), ga4Connection: (await storage.getGA4Connections('a'))[0] } }; }
+async function save(id: string | null, options?: any) {
+  return storage.replaceSpendSourceWithRecords('a', id, 'ad_platforms', 'ga4', source, [{ campaignId: 'a', date: '2026-12-01', spend: '12.30', currency: 'EUR', sourceType: 'ad_platforms' }], id ? mapping : undefined,
+    options || await guard());
+}
+async function inventory() {
+  const out: any = {}; for (const table of tables) out[getTableName(table)] = (await pool.query(`SELECT * FROM "${getTableName(table)}" ORDER BY id`)).rows; return out;
+}
+describe.skipIf(!url)('Instagram spend atomic persistence', () => {
+  beforeAll(async () => {
+    vi.stubEnv('TOKEN_ENCRYPTION_KEY', 'isolated-test-key');
+    admin = new Pool({ connectionString: url }); await admin.query(`CREATE SCHEMA "${schemaName}"`); created = true;
+    pool = new Pool({ connectionString: url, options: `-c search_path=${schemaName}`, max: 4 }); database.current = drizzle(pool, { schema });
+    const dialect = new PgDialect();
+    for (const table of tables) {
+      const columns = Object.values(getTableColumns(table)).map((c: any) => {
+        const d = c.default; const value = d instanceof SQL ? dialect.sqlToQuery(d).sql : typeof d === 'string' ? `'${d.replaceAll("'", "''")}'` : String(d);
+        return `"${c.name}" ${c.getSQLType()}${c.notNull ? ' NOT NULL' : ''}${d !== undefined ? ` DEFAULT ${value}` : ''}${c.primary ? ' PRIMARY KEY' : ''}`;
+      }); await pool.query(`CREATE TABLE "${getTableName(table)}" (${columns.join(',')})`);
+    }
+  });
+  afterAll(async () => { await pool?.end(); if (created) await admin.query(`DROP SCHEMA "${schemaName}" CASCADE`); await admin?.end(); vi.unstubAllEnvs(); });
+  beforeEach(async () => {
+    for (const table of [...tables].reverse()) await pool.query(`DELETE FROM "${getTableName(table)}"`);
+    for (const id of ['a', 'b']) {
+      await database.current.insert(schema.campaigns).values({ id, name: id, ownerId: `owner-${id}`, currency: 'EUR', status: 'active', reportingTimeZone: 'Europe/London' });
+      await database.current.insert(schema.ga4Connections).values({ id: `ga4-${id}`, campaignId: id, propertyId: '123', method: 'oauth', isActive: true, importStartDate: '2025-12-01' });
+      await storage.saveInstagramSpendConnection(id, { campaignId: id, method: 'oauth', adAccountId: '123', accessToken: 'test-secret', spendOnly: true }, null);
+      await database.current.insert(schema.spendSources).values({ ...source, id: `source-${id}`, campaignId: id });
+      await database.current.insert(schema.spendRecords).values({ id: `record-${id}`, campaignId: id, spendSourceId: `source-${id}`, sourceType: 'ad_platforms', date: '2026-12-01', spend: '10', currency: 'EUR' });
+    }
+    await database.current.insert(schema.spendSources).values({ ...source, id: 'google-ads', displayName: 'Google Ads', mappingConfig: '{"platform":"google_ads"}' });
+    await database.current.insert(schema.spendRecords).values({ id: 'google-record', campaignId: 'a', spendSourceId: 'google-ads', sourceType: 'ad_platforms', date: '2026-12-01', spend: '25', currency: 'EUR' });
+  });
+  it('encrypts credentials and atomically replaces one source while preserving another campaign and Google Ads', async () => {
+    const before = await inventory(); await save('source-a'); const after = await inventory();
+    expect(after.instagram_connections).toEqual(before.instagram_connections); expect(JSON.stringify(after.instagram_connections)).not.toContain('test-secret');
+    expect(after.spend_records.filter((r: any) => r.spend_source_id !== 'source-a')).toEqual(before.spend_records.filter((r: any) => r.spend_source_id !== 'source-a'));
+    expect(after.spend_records.filter((r: any) => r.spend_source_id === 'source-a').map((r: any) => r.spend)).toEqual(['12.30']);
+    expect(after.campaigns).toEqual(before.campaigns);
+  });
+  it.each(['owner', 'currency', 'timezone', 'disconnect', 'reconnect', 'mapping', 'deleted', 'main-platform', 'ga4-window'])('rejects stale %s before touching saved money', async issue => {
+    const options = await guard();
+    if (issue === 'ga4-window') await pool.query("UPDATE ga4_connections SET import_start_date='2026-01-01' WHERE campaign_id='a'");
+    if (issue === 'owner') await pool.query("UPDATE campaigns SET owner_id='other' WHERE id='a'");
+    if (issue === 'currency') await pool.query("UPDATE campaigns SET currency='USD' WHERE id='a'");
+    if (issue === 'timezone') await pool.query("UPDATE campaigns SET reporting_time_zone='UTC' WHERE id='a'");
+    if (issue === 'disconnect') await pool.query("DELETE FROM instagram_connections WHERE campaign_id='a'");
+    if (issue === 'reconnect') await storage.updateInstagramConnection('a', { accessToken: 'different' });
+    if (issue === 'mapping') await pool.query("UPDATE spend_sources SET mapping_config='{}' WHERE id='source-a'");
+    if (issue === 'deleted') await pool.query("UPDATE spend_sources SET is_active=false WHERE id='source-a'");
+    if (issue === 'main-platform') await pool.query("UPDATE instagram_connections SET spend_only=false WHERE campaign_id='a'");
+    const before = await inventory(); await expect(save('source-a', options)).rejects.toThrow(); expect(await inventory()).toEqual(before);
+  });
+  it('rejects duplicate add and stale connection replacement without data changes', async () => {
+    const before = await inventory(); await expect(save(null)).rejects.toThrow('already exists');
+    await expect(storage.saveInstagramSpendConnection('a', { campaignId: 'a', adAccountId: '456', accessToken: 'new', method: 'oauth' }, null)).rejects.toThrow();
+    expect(await inventory()).toEqual(before);
+  });
+  it('disconnect removes only this campaign Instagram spend and prevents in-flight replacement', async () => {
+    const options = await guard();
+    const before = await inventory(); await storage.disconnectInstagramSpend('a'); const after = await inventory();
+    expect(after.instagram_connections).toEqual(before.instagram_connections.filter((r: any) => r.campaign_id === 'b'));
+    expect(after.spend_records).toEqual(before.spend_records.filter((r: any) => r.spend_source_id !== 'source-a'));
+    expect(after.spend_sources.find((r: any) => r.id === 'source-a').is_active).toBe(false);
+    expect(after.campaigns).toEqual(before.campaigns); await expect(save('source-a', options)).rejects.toThrow(); expect(await inventory()).toEqual(after);
+  });
+  it('rolls back replacement when a record fails validation', async () => {
+    const before = await inventory(); await expect(storage.replaceSpendSourceWithRecords('a', 'source-a', 'ad_platforms', 'ga4', source,
+      [{ campaignId: 'a', date: null, spend: '12.30', currency: 'EUR' } as any], mapping,
+      await guard() as any)).rejects.toThrow();
+    expect(await inventory()).toEqual(before);
+  });
+});

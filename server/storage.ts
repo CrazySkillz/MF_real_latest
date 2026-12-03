@@ -202,6 +202,7 @@ export type GA4RefreshWriteInput = {
   refreshScope?: { campaignId: string; ownerId: string; reportingDate: string; work: { id: string; leaseToken: string } };
   publicationVersion?: { campaignId: string; version: string | null };
   googleAdsRefresh?: { campaign: Record<string, any>; connection: Record<string, any>; dedicatedSpend: boolean; allowDraftPreview?: boolean; source?: Record<string, any> | null };
+  instagramSpend?: { campaign: Record<string, any>; connection: Record<string, any>; ga4Connection: Record<string, any> };
 };
 
 export type GA4RefreshConnectionWriteInput = GA4RefreshWriteInput & { expectedConnection?: Record<string, any> };
@@ -418,6 +419,8 @@ export interface IStorage {
 
   // Instagram Connections
   getInstagramConnection(campaignId: string): Promise<InstagramConnection | undefined>;
+  saveInstagramSpendConnection(campaignId: string, connection: InsertInstagramConnection, expectedId: string | null): Promise<InstagramConnection>;
+  disconnectInstagramSpend(campaignId: string): Promise<void>;
   createInstagramConnection(connection: InsertInstagramConnection): Promise<InstagramConnection>;
   updateInstagramConnection(campaignId: string, connection: Partial<InsertInstagramConnection>): Promise<InstagramConnection | undefined>;
   deleteInstagramConnection(campaignId: string): Promise<boolean>;
@@ -2847,6 +2850,26 @@ export class DatabaseStorage implements IStorage {
     const guarded = "refreshScope" in options;
     if (guarded && (options.refreshScope?.campaignId !== campaignId || platformContext !== 'ga4' || !existingSourceId || expectedSourceMappingConfig === undefined)) throw new Error("GA4_REFRESH_TARGET_SCOPE_CHANGED");
     const save = async (tx: any) => {
+      if (options.instagramSpend) {
+        const expected = options.instagramSpend;
+        const [parent] = await tx.select().from(campaigns).where(eq(campaigns.id, campaignId)).for("update");
+        const connections = await tx.select().from(instagramConnections).where(eq(instagramConnections.campaignId, campaignId)).for("update");
+        const ga4 = await tx.select().from(ga4Connections).where(and(eq(ga4Connections.campaignId, campaignId), eq(ga4Connections.isActive, true))).for('update');
+        const current = connections[0];
+        if (!parent?.ownerId || expected.campaign.id !== campaignId || parent.ownerId !== expected.campaign.ownerId
+          || parent.clientId !== expected.campaign.clientId || parent.status !== expected.campaign.status
+          || ga4.length !== 1 || ga4[0].id !== expected.ga4Connection?.id || ga4[0].propertyId !== expected.ga4Connection.propertyId
+          || ga4[0].importStartDate !== expected.ga4Connection.importStartDate
+          || parent.currency !== expected.campaign.currency || parent.reportingTimeZone !== expected.campaign.reportingTimeZone
+          || connections.length !== 1 || current.id !== expected.connection.id || !current.spendOnly || current.method !== 'oauth'
+          || current.adAccountId !== expected.connection.adAccountId || !isDeepStrictEqual(current.encryptedTokens, expected.connection.encryptedTokens)
+          || platformContext !== 'ga4' || sourceType !== 'ad_platforms' || source.displayName !== 'Instagram'
+          || source.currency !== parent.currency || records.some(r => r.currency !== parent.currency)) throw new Error('Instagram spend inputs changed. Reopen setup and try again.');
+        if (!existingSourceId) {
+          const sources = await tx.select().from(spendSources).where(and(eq(spendSources.campaignId, campaignId), eq(spendSources.isActive, true), spendPlatformContextPredicate('ga4')));
+          if (sources.some((s: any) => s.sourceType === 'ad_platforms' && (s.displayName === 'Instagram' || JSON.parse(s.mappingConfig || '{}').platform === 'instagram'))) throw new Error('Instagram spend already exists. Edit the existing source.');
+        }
+      }
       if (sourceType === "connector_derived") {
         const [parent] = await tx.select().from(campaigns).where(eq(campaigns.id, campaignId)).for("update");
         if (!parent?.ownerId || source.currency !== (parent.currency || "USD") || records.some(r => r.currency !== source.currency)) throw new Error("Spend campaign or currency changed");
@@ -5549,6 +5572,37 @@ export class DatabaseStorage implements IStorage {
     const [connection] = await db.select().from(instagramConnections).where(eq(instagramConnections.campaignId, campaignId));
     if (!connection) return undefined;
     return hydrateDecryptedTokens(connection) as any;
+  }
+
+  async saveInstagramSpendConnection(campaignId: string, connection: InsertInstagramConnection, expectedId: string | null): Promise<InstagramConnection> {
+    return this.writeGA4RefreshInputChange(campaignId, async tx => {
+      const [parent] = await tx.select().from(campaigns).where(eq(campaigns.id, campaignId)).for('update');
+      const current = await tx.select().from(instagramConnections).where(eq(instagramConnections.campaignId, campaignId)).for('update');
+      if (!parent?.ownerId || current.length > 1 || (current[0]?.id || null) !== expectedId || (current[0] && !current[0].spendOnly)) throw new Error('Instagram connection changed or is used by Connected Platforms');
+      const sources = await tx.select().from(spendSources).where(and(eq(spendSources.campaignId, campaignId), eq(spendSources.isActive, true), spendPlatformContextPredicate('ga4')));
+      if (sources.some((s: any) => s.sourceType === 'ad_platforms' && JSON.parse(s.mappingConfig || '{}').platform === 'instagram') && current[0]?.adAccountId !== connection.adAccountId) throw new Error('Remove the existing Instagram spend source before changing ad accounts');
+      const values = { ...connection, campaignId, method: 'oauth', spendOnly: true, publisherPlatformFilter: 'instagram', sourceContractVersion: 'ga4_instagram_spend_v1', accessToken: null, refreshToken: null,
+        encryptedTokens: buildEncryptedTokens({ accessToken: connection.accessToken }) };
+      const [saved] = current.length ? await tx.update(instagramConnections).set(values).where(eq(instagramConnections.id, current[0].id)).returning()
+        : await tx.insert(instagramConnections).values(values).returning();
+      return hydrateDecryptedTokens(saved) as any;
+    });
+  }
+
+  async disconnectInstagramSpend(campaignId: string): Promise<void> {
+    await this.writeGA4RefreshInputChange(campaignId, async tx => {
+      await tx.select().from(campaigns).where(eq(campaigns.id, campaignId)).for('update');
+      const connections = await tx.select().from(instagramConnections).where(eq(instagramConnections.campaignId, campaignId)).for('update');
+      if (connections.some((c: any) => !c.spendOnly)) throw new Error('The separate Instagram Connected Platform has been preserved');
+      const sources = await tx.select().from(spendSources).where(and(eq(spendSources.campaignId, campaignId), eq(spendSources.isActive, true), spendPlatformContextPredicate('ga4')));
+      const ids = sources.filter((s: any) => s.sourceType === 'ad_platforms' && JSON.parse(s.mappingConfig || '{}').platform === 'instagram').map((s: any) => s.id);
+      if (ids.length) {
+        await tx.delete(spendRecords).where(and(eq(spendRecords.campaignId, campaignId), inArray(spendRecords.spendSourceId, ids)));
+        await tx.update(spendSources).set({ isActive: false }).where(and(eq(spendSources.campaignId, campaignId), inArray(spendSources.id, ids)));
+      }
+      await tx.delete(instagramConnections).where(and(eq(instagramConnections.campaignId, campaignId), eq(instagramConnections.spendOnly, true)));
+      return true;
+    }, 0, false, true, undefined, true);
   }
 
   async createInstagramConnection(connection: InsertInstagramConnection): Promise<InstagramConnection> {

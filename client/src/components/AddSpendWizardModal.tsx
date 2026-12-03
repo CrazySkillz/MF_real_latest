@@ -12,15 +12,17 @@ import { Switch } from "@/components/ui/switch";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
 import { useToast } from "@/hooks/use-toast";
 import { SimpleGoogleSheetsAuth } from "@/components/SimpleGoogleSheetsAuth";
+import { InstagramSpendSetup } from "@/components/InstagramSpendSetup";
 import { getFinancialImportRequestId, completeFinancialImportRequest } from "@/lib/utils";
 import {
   Loader2, AlertCircle, Clock,
-  ArrowLeft, Upload, FileSpreadsheet, Trash2, Zap,
+  ArrowLeft, Upload, FileSpreadsheet, Trash2, Zap, Instagram,
 } from "lucide-react";
 
 type Step =
   | "select"
   | "ad_platform"
+  | "instagram"
   | "csv"
   | "csv_map"
   | "paste"
@@ -99,6 +101,7 @@ export function AddSpendWizardModal(props: {
       const st = String((props.initialSource as any)?.sourceType || "").toLowerCase();
       if (st === "google_sheets") return "sheets_choose";
       if (st === "csv") return "csv";
+      if (st === "ad_platforms") { try { if (JSON.parse(props.initialSource?.mappingConfig || '{}').platform === 'instagram') return 'instagram'; } catch { /* Existing validation handles malformed mappings. */ } }
       if (st === "linkedin_api" || st === "meta_api" || st === "google_ads_api" || st === "ad_platforms") return "ad_platform";
       if (st === "manual") return "manual";
       return "select";
@@ -397,6 +400,7 @@ export function AddSpendWizardModal(props: {
     }
 
     if (sourceType === "ad_platforms") {
+      if (mapping?.platform === 'instagram') { setStep('instagram'); return; }
       setStep("ad_platform");
       const platform = String(mapping?.platform || "meta") as AdPlatform;
       setSelectedPlatform(platform);
@@ -1719,6 +1723,7 @@ export function AddSpendWizardModal(props: {
   // ── Dynamic title / description ──
   const title =
     step === "select" ? "Add spend source" :
+      step === "instagram" ? "Instagram spend" :
       step === "ad_platform" ? (selectedPlatform === "linkedin" ? "LinkedIn Ads" : selectedPlatform === "meta" ? "Meta / Facebook" : selectedPlatform === "google_ads" ? "Google Ads" : "Ad platform spend") :
         step === "csv" ? (isEditing ? "Edit CSV spend" : "Upload CSV") :
           step === "csv_map" ? (isEditing ? "Edit CSV spend" : "Map CSV columns") :
@@ -1761,8 +1766,13 @@ export function AddSpendWizardModal(props: {
           <div className={`px-6 py-5 flex-1 min-h-0 flex flex-col overflow-y-auto ${step === "select" ? "scrollbar-hide" : ""}`}>
 
             {/* ═══════════════════ STEP: SELECT SOURCE ═══════════════════ */}
+            {step === 'instagram' && props.open && <InstagramSpendSetup key={props.campaignId} campaignId={props.campaignId} sourceId={props.initialSource?.id} onSaved={() => { props.onProcessed?.(); props.onOpenChange(false); }} />}
             {step === "select" && (
               <div className="grid grid-cols-1 gap-4">
+                {props.platformContext === 'ga4' && <Card className="cursor-pointer hover:border-blue-500 transition-colors" onClick={() => setStep('instagram')}>
+                  <CardHeader><CardTitle className="text-lg flex items-center gap-2"><Instagram className="w-4 h-4" />Instagram</CardTitle>
+                    <CardDescription>Connect through Meta to import Instagram ad spend.</CardDescription></CardHeader>
+                </Card>}
                 <Card
                   className={`${activeGoogleAdsSpendSources.length > 0
                     ? "cursor-default"

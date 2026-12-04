@@ -152,6 +152,47 @@
 }
 
 @layer components {
+  /* Temporary Campaign Diagnostics cover. Remove the card class to uncover it. */
+  .campaign-diagnostics-cover {
+    @apply relative isolate overflow-hidden;
+  }
+
+  .campaign-diagnostics-cover > * {
+    visibility: hidden;
+  }
+
+  .campaign-diagnostics-cover::before,
+  .campaign-diagnostics-cover::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+  }
+
+  .campaign-diagnostics-cover::before {
+    z-index: 1;
+    background: #fff;
+  }
+
+  .campaign-diagnostics-cover::after {
+    --ring-size: clamp(3.75rem, 19vw, 6.75rem);
+    z-index: 2;
+    width: min(31rem, calc(100% - 2rem));
+    height: 9.5rem;
+    margin: auto;
+    background:
+      radial-gradient(circle closest-side, #fff 61%, transparent 62% 98%, #fff 99%) 91% center / var(--ring-size) var(--ring-size) no-repeat,
+      conic-gradient(from 25deg, #ea580c 0 58%, #fb923c 58% 77%, #fed7aa 77% 100%) 91% center / var(--ring-size) var(--ring-size) no-repeat,
+      linear-gradient(#fed7aa, #fed7aa) left 6% bottom 1.5rem / 7% 25% no-repeat,
+      linear-gradient(#fdba74, #fdba74) left 17% bottom 1.5rem / 7% 38% no-repeat,
+      linear-gradient(#fb923c, #fb923c) left 28% bottom 1.5rem / 7% 32% no-repeat,
+      linear-gradient(#f97316, #f97316) left 39% bottom 1.5rem / 7% 51% no-repeat,
+      linear-gradient(#ea580c, #ea580c) left 50% bottom 1.5rem / 7% 63% no-repeat,
+      linear-gradient(#eadcd0, #eadcd0) left 4% bottom 1.5rem / 54% 1px no-repeat,
+      linear-gradient(#f4e9e1, #f4e9e1) left 4% bottom 3.25rem / 54% 1px no-repeat,
+      linear-gradient(#f4e9e1, #f4e9e1) left 4% bottom 5rem / 54% 1px no-repeat,
+      linear-gradient(#f4e9e1, #f4e9e1) left 4% bottom 6.75rem / 54% 1px no-repeat;
+  }
+
   /* Soft Rounded Modern utility classes */
   .gradient-card {
     @apply rounded-2xl bg-card border-0;

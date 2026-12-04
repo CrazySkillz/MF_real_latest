@@ -5547,7 +5547,7 @@ export default function CampaignDetail() {
             <TabsContent value="overview" className="space-y-6 fade-in">
 
               {/* Campaign Diagnostics */}
-              <Card>
+              <Card className="relative isolate overflow-hidden after:absolute after:inset-0 after:z-10 after:bg-neutral-950 after:content-[''] [&>*]:invisible">
                 <CardHeader>
                   <CardTitle className="flex items-center space-x-2 text-xl">
                     <FileText className="w-5 h-5" />

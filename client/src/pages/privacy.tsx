@@ -15,7 +15,7 @@ export default function PrivacyPolicy() {
             MimoSaaS
           </Link>
           <h1 className="mt-5 text-3xl font-bold text-foreground sm:text-4xl">Privacy Policy</h1>
-          <p className="mt-3 text-sm text-muted-foreground">Effective date: September 29, 2026</p>
+          <p className="mt-3 text-sm text-muted-foreground">Effective date: September 29, 2026 (last updated December 4, 2026)</p>
         </header>
 
         <div className="mt-8 space-y-9">
@@ -72,6 +72,37 @@ export default function PrivacyPolicy() {
               >
                 Google API Services User Data Policy
               </a>, including its Limited Use requirements.
+            </p>
+          </section>
+
+          <section className={sectionClassName} aria-labelledby="meta-instagram-spend">
+            <h2 id="meta-instagram-spend" className={headingClassName}>3a. Meta data for Instagram ad spend</h2>
+            <p className={paragraphClassName}>
+              When you connect Instagram spend, we use the Meta Marketing API with read-only access (ads_read).
+              We read the names and IDs of ad accounts available to you so you can select an account. We check the selected
+              account&apos;s status, currency and time zone, and read campaign names and IDs and daily Instagram ad spend.
+              The spend import includes Instagram placements for the campaigns you select.
+            </p>
+            <p className={paragraphClassName}>
+              We use this data to import and update spend, show it in your campaign dashboards and reports, and calculate
+              financial metrics that use spend. We keep your selected account and campaign details, an encrypted Meta access
+              token and the imported spend records while the source is connected. Access is limited to authorised workspace users
+              and service providers that help us operate the service. Reports you choose to send or share may include the
+              resulting spend figures. We do not sell Meta data.
+            </p>
+            <h3 id="meta-data-deletion" className="font-semibold text-foreground">Disconnect Instagram spend or request Meta data deletion</h3>
+            <p className={paragraphClassName}>
+              To disconnect a campaign, open its Total Spend card, choose Add spend source, select Instagram and confirm
+              Disconnect. This stops further Instagram spend imports for that connection and removes its saved token and
+              imported spend rows from the campaign. Reports already generated or shared may still contain prior spend figures.
+            </p>
+            <p className={paragraphClassName}>
+              To request deletion of Meta data MimoSaaS still holds, email{' '}
+              <a href="mailto:alerts@mimosaas.app?subject=Meta%20data%20deletion%20request" className="font-medium text-primary hover:underline">
+                alerts@mimosaas.app
+              </a>{' '}
+              from the email address you use for MimoSaaS. Include the campaign name and the Meta ad account name or ID.
+              We verify your authority before processing the request. The retention exceptions in section 6 apply.
             </p>
           </section>
 

@@ -1,6 +1,6 @@
 {
   "baseUrl": "https://marketforensics-test.onrender.com",
-  "expectedCommit": "eab9147094098356e352034cdb6f898daa350cec",
+  "expectedCommit": "ce4c29ed925e8bffdcb2464ac43e48bb1de64a01",
   "graceMinutes": 20,
   "campaigns": [
     {

@@ -1,5 +1,5 @@
 {
-  "expectedCommit": "aeacf67d571e2953d2fef0ef3b173bed43d3ac7a",
+  "expectedCommit": "682af27f8fd4e9f552678a2e58b362a4e922f5f7",
   "files": [
     {
       "path": "client/src/components/AddRevenueWizardModal.tsx",
@@ -287,5 +287,5 @@
       "after": "e1fd0ebb5d9c9ef2edebb46b1ce5bcb65947ffeb7e0ee365a4368cf5ae36687d"
     }
   ],
-  "equivalentCommits": []
+  "equivalentCommits": ["ce4c29ed925e8bffdcb2464ac43e48bb1de64a01"]
 }

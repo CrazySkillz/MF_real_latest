@@ -43,6 +43,7 @@ import ClientsPage from "@/pages/clients";
 import HomePage from "@/pages/home";
 import NotFound from "@/pages/not-found";
 import PrivacyPolicy from "@/pages/privacy";
+import { BillingGate, isLiveBillingSite } from "@/components/BillingGate";
 import { dismissGA4AlertHighlightOnOutsideClick } from "@/lib/ga4-alert-highlight";
 
 function PageLoading() {
@@ -213,7 +214,9 @@ function App() {
                 <Route path="/sign-up"><Redirect to="/" /></Route>
                 <Route path="/privacy" component={PrivacyPolicy} />
                 <Route>
-                  <ProtectedRouter />
+                  {isLiveBillingSite() ? (
+                    <BillingGate><ProtectedRouter /></BillingGate>
+                  ) : <ProtectedRouter />}
                 </Route>
               </Switch>
             </SignedIn>

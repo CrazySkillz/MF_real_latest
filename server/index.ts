@@ -21,6 +21,8 @@ import { getFinancialDailySnapshotObservationStatus } from "./utils/financial-da
 import { assertProductionTokenEncryptionConfigured } from "./utils/tokenVault";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { liveBillingMode } from "@shared/billing-plans";
+import { BILLING_WEBHOOK_PATH } from "./live-billing";
 
 assertProductionTokenEncryptionConfigured();
 const app = express();
@@ -96,6 +98,7 @@ app.use((req, res, next) => {
   if (req.path === '/api/mailgun/inbound' || req.path === '/api/sendgrid/inbound') {
     return next();
   }
+  if (liveBillingMode() === "active" && req.path === BILLING_WEBHOOK_PATH) return next();
   // Apply body parsing for all other routes
   express.json()(req, res, (err) => {
     if (err) return next(err);
@@ -1140,6 +1143,9 @@ process.on('uncaughtException', (error: Error) => {
           const statement = readFileSync(resolve(process.cwd(), 'migrations', migration), 'utf8')
             .replace(/^(?:BEGIN|COMMIT);[ \t]*\r?$/gm, ''); // The enclosing transaction owns commit/rollback.
           await db.execute(sql.raw(statement));
+        }
+        if (liveBillingMode() === "active") {
+          await db.execute(sql.raw(readFileSync(resolve(process.cwd(), 'migrations/0032_billing_customers.sql'), 'utf8')));
         }
         });
 

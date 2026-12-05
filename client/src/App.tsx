@@ -43,6 +43,7 @@ import ClientsPage from "@/pages/clients";
 import HomePage from "@/pages/home";
 import NotFound from "@/pages/not-found";
 import PrivacyPolicy from "@/pages/privacy";
+import { BillingGate, isLiveBillingSite } from "@/components/BillingGate";
 import { dismissGA4AlertHighlightOnOutsideClick } from "@/lib/ga4-alert-highlight";
 
 function PageLoading() {
@@ -129,7 +130,7 @@ function ProtectedRouter() {
     return () => document.removeEventListener("click", handlePageClick, true);
   }, []);
 
-  return (
+  const routes = (
     <ClientProvider>
       <WelcomeGate>
         <Suspense fallback={<PageLoading />}>
@@ -167,6 +168,7 @@ function ProtectedRouter() {
       </WelcomeGate>
     </ClientProvider>
   );
+  return isLiveBillingSite() ? <BillingGate>{routes}</BillingGate> : routes;
 }
 
 function App() {

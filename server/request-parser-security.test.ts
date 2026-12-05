@@ -13,7 +13,8 @@ const start=source.indexOf('// Conditionally apply body parsing');
 const end=source.indexOf('// API routes middleware',start);
 if(start<0||end<start)throw Error('Startup parser fragment missing');
 const app=express();
-new Function('app','express',source.slice(start,end))(app,express);
+new Function('app','express','liveBillingMode','BILLING_WEBHOOK_PATH',source.slice(start,end))(
+ app,express,()=>spec.billingMode||'off','/api/billing/stripe/webhook');
 if(spec.upload){
  const routes=fs.readFileSync('server/routes-oauth.ts','utf8');
  const custom=spec.upload==='custom';
@@ -125,4 +126,10 @@ describe('request parsing process safety and existing contracts', () => {
       expect(run({ type: 'application/json', payload: '{bad', auth: true, path }).status).toBe(200);
     });
   }
+  it('reserves the Stripe webhook body for signature verification only in active billing mode', () => {
+    const request = { type: 'application/json', payload: '{bad', auth: true, path: '/api/billing/stripe/webhook' };
+    expect(run({ ...request, billingMode: 'preview' }).status).toBe(400);
+    expect(run({ ...request, billingMode: 'active' }).status).toBe(200);
+    expect(run({ ...request, billingMode: 'active', path: '/fixture' }).status).toBe(400);
+  });
 });

@@ -3,6 +3,11 @@ import { pgTable, text, varchar, integer, doublePrecision, decimal, timestamp, b
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
+export const billingCustomers = pgTable("billing_customers", {
+  userId: text("user_id").primaryKey(),
+  customerId: text("customer_id").notNull().unique(),
+});
+
 // Clients table — top-level account entity scoped to a user
 export const clients = pgTable("clients", {
   id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),

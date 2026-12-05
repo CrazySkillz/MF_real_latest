@@ -3,7 +3,8 @@ import { retryWithBackoff } from "./utils/retry";
 import type { Express } from "express";
 import { urlencoded } from "express";
 import { createServer, type Server } from "http";
-import { getAuth } from "@clerk/express";
+import { clerkClient, getAuth } from "@clerk/express";
+import { registerLiveBilling } from "./live-billing";
 import { storage, type GA4RefreshWriteInput } from "./storage";
 import { insertCampaignSchema, insertMetricSchema, insertIntegrationSchema, insertPerformanceDataSchema, insertGA4ConnectionSchema, insertGoogleSheetsConnectionSchema, insertLinkedInConnectionSchema, insertKPISchema, insertKPIProgressSchema, insertBenchmarkSchema, insertBenchmarkHistorySchema, insertLinkedInReportSchema, insertAttributionModelSchema, insertCustomerJourneySchema, insertTouchpointSchema, ga4Connections, spendSources as spendSourcesTable, spendRecords as spendRecordsTable, revenueSources as revenueSourcesTable, revenueRecords as revenueRecordsTable, hubspotConnections as hubspotConnectionsTable, shopifyConnections as shopifyConnectionsTable } from "@shared/schema";
 import { z } from "zod";
@@ -871,6 +872,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
       ts: new Date().toISOString(),
     });
   });
+
+  await registerLiveBilling(app, storage, req => getActorId(req), async userId => {
+    const user = await clerkClient.users.getUser(userId);
+    if (user.id !== userId) throw new Error("Clerk returned an unexpected account");
+    return user.createdAt;
+  }, (offset, limit) => clerkClient.users.getUserList({ offset, limit, orderBy: "+created_at" }));
 
   // ── Dashboard data endpoints ────────────────────────────────────────────
   app.get("/api/metrics", async (req, res, next) => {

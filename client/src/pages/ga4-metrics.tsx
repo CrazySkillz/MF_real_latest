@@ -7097,17 +7097,8 @@ export default function GA4Metrics() {
             <>
               {/* Charts and Detailed Analytics */}
               <Tabs value={ga4ConnectionUsable ? activeTab : "overview"} onValueChange={handleActiveTabChange} className="space-y-6">
-                <TabsList className={ga4ConnectionUsable ? "flex h-auto w-full justify-start gap-2 overflow-x-auto [&>button]:flex-1 [&>button]:min-w-max [&>button]:whitespace-nowrap" : "grid w-full grid-cols-1"}>
+                <TabsList className="grid w-full grid-cols-1">
                   <TabsTrigger value="overview">Overview</TabsTrigger>
-                  {ga4ConnectionUsable && (
-                    <>
-                  <TabsTrigger value="campaigns">Campaign Comparison</TabsTrigger>
-                  <TabsTrigger value="kpis">KPIs</TabsTrigger>
-                  <TabsTrigger value="benchmarks">Benchmarks</TabsTrigger>
-                  <TabsTrigger value="insights">Insights</TabsTrigger>
-                  <TabsTrigger value="reports">Reports</TabsTrigger>
-                    </>
-                  )}
                 </TabsList>
 
                 {ga4DailyResp !== undefined && ga4PublicationDisplayFailed && (

@@ -1143,6 +1143,13 @@ process.on('uncaughtException', (error: Error) => {
         }
         });
 
+        // This branch is deployed only to the isolated, on-demand Meta reviewer app.
+        if (process.env.MIMOSAAS_REVIEWER_ENVIRONMENT === "true") {
+          log('Meta reviewer environment ready with background jobs disabled');
+          applicationReady = true;
+          return;
+        }
+
         // Start automated snapshot scheduler
         try {
           snapshotScheduler.start();

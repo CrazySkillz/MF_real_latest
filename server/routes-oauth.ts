@@ -5,6 +5,7 @@ import { urlencoded } from "express";
 import { createServer, type Server } from "http";
 import { clerkClient, getAuth } from "@clerk/express";
 import { registerLiveBilling } from "./live-billing";
+import { BILLING_APP_ORIGIN } from "@shared/billing-plans";
 import { storage, type GA4RefreshWriteInput } from "./storage";
 import { insertCampaignSchema, insertMetricSchema, insertIntegrationSchema, insertPerformanceDataSchema, insertGA4ConnectionSchema, insertGoogleSheetsConnectionSchema, insertLinkedInConnectionSchema, insertKPISchema, insertKPIProgressSchema, insertBenchmarkSchema, insertBenchmarkHistorySchema, insertLinkedInReportSchema, insertAttributionModelSchema, insertCustomerJourneySchema, insertTouchpointSchema, ga4Connections, spendSources as spendSourcesTable, spendRecords as spendRecordsTable, revenueSources as revenueSourcesTable, revenueRecords as revenueRecordsTable, hubspotConnections as hubspotConnectionsTable, shopifyConnections as shopifyConnectionsTable } from "@shared/schema";
 import { z } from "zod";
@@ -877,7 +878,47 @@ export async function registerRoutes(app: Express): Promise<Server> {
     const user = await clerkClient.users.getUser(userId);
     if (user.id !== userId) throw new Error("Clerk returned an unexpected account");
     return user.createdAt;
-  }, (offset, limit) => clerkClient.users.getUserList({ offset, limit, orderBy: "+created_at" }));
+  }, (offset, limit) => clerkClient.users.getUserList({ offset, limit, orderBy: "+created_at" }), {
+    withBillingEnrollment: (email, operation) => storage.withBillingEnrollment(email, operation),
+    claimBillingEnrollment: (userId, email, customerId) => storage.claimBillingEnrollment(userId, email, customerId),
+    async isRestricted() {
+      const response = await fetch("https://clerk.mimosaas.app/v1/environment", {
+        signal: AbortSignal.timeout(6000),
+        redirect: "error",
+      });
+      if (!response.ok) return false;
+      const environment = await response.json();
+      return environment.user_settings?.sign_up?.mode === "restricted";
+    },
+    async emailHasAccount(email) {
+      const { data } = await clerkClient.users.getUserList({ emailAddress: [email], limit: 1 });
+      return data.length > 0;
+    },
+    async invitePaidCustomer(email, customerId) {
+      const { data } = await clerkClient.invitations.getInvitationList({ query: email, limit: 100 });
+      const existing = data.find(invitation => invitation.emailAddress.toLowerCase() === email
+        && (invitation.status === "pending" || invitation.status === "accepted")
+        && invitation.publicMetadata?.mimosaasPaidCustomer === customerId);
+      if (existing) return existing.id;
+      const invitation = await clerkClient.invitations.createInvitation({
+        emailAddress: email,
+        ignoreExisting: false,
+        notify: true,
+        redirectUrl: `${BILLING_APP_ORIGIN}/activate-account`,
+        publicMetadata: { mimosaasPaidCustomer: customerId },
+      });
+      return invitation.id;
+    },
+    async getVerifiedEnrollment(userId) {
+      const user = await clerkClient.users.getUser(userId);
+      const email = user.emailAddresses.find(address => address.id === user.primaryEmailAddressId);
+      const customerId = user.publicMetadata.mimosaasPaidCustomer;
+      if (user.id === userId && email?.verification?.status === "verified"
+        && typeof customerId === "string" && /^cus_[a-zA-Z0-9]+$/.test(customerId)) {
+        return { email: email.emailAddress.toLowerCase(), customerId };
+      }
+    },
+  });
 
   // ── Dashboard data endpoints ────────────────────────────────────────────
   app.get("/api/metrics", async (req, res, next) => {

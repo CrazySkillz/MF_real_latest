@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo } from "react";
 import { Switch, Route, Redirect, useLocation } from "wouter";
 import { createAppQueryClient } from "./lib/queryClient";
-import { QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import ErrorBoundary from "@/components/ErrorBoundary";
@@ -44,6 +44,7 @@ import HomePage from "@/pages/home";
 import NotFound from "@/pages/not-found";
 import PrivacyPolicy from "@/pages/privacy";
 import { BillingGate, isLiveBillingSite } from "@/components/BillingGate";
+import { PublicPricing } from "@/components/PricingComparison";
 import { dismissGA4AlertHighlightOnOutsideClick } from "@/lib/ga4-alert-highlight";
 
 function PageLoading() {
@@ -57,9 +58,24 @@ function PageLoading() {
   );
 }
 
+function PaidAccountActivation() {
+  const { data, isError } = useQuery<{ checkoutReady: boolean }>({ queryKey: ["/api/billing/plans"] });
+  const hasTicket = Boolean(new URLSearchParams(window.location.search).get("__clerk_ticket"));
+  if (!hasTicket || isError || data?.checkoutReady === false) return <PublicPricing />;
+  return (
+    <main className="flex min-h-screen items-center justify-center bg-background px-5 py-10">
+      {data?.checkoutReady
+        ? <SignUp signInUrl="/sign-in" fallbackRedirectUrl="/" />
+        : <p role="status">Checking your account setup link…</p>}
+    </main>
+  );
+}
+
 function AuthPage() {
   const [location, setLocation] = useLocation();
   const isSignUp = location === "/sign-up";
+  if (isLiveBillingSite() && isSignUp) return <PublicPricing />;
+  if (isLiveBillingSite() && location === "/activate-account") return <PaidAccountActivation />;
 
   // Redirect any non-auth URL to /sign-in
   if (location !== "/sign-in" && location !== "/sign-up") {
@@ -201,6 +217,7 @@ function App() {
                 <Route path="/privacy" component={PrivacyPolicy} />
                 <Route path="/sign-in" component={AuthPage} />
                 <Route path="/sign-up" component={AuthPage} />
+                <Route path="/activate-account" component={AuthPage} />
                 {/* Redirect everything else to sign-in */}
                 <Route>
                   <AuthPage />
@@ -213,6 +230,7 @@ function App() {
               <Switch>
                 <Route path="/sign-in"><Redirect to="/" /></Route>
                 <Route path="/sign-up"><Redirect to="/" /></Route>
+                <Route path="/activate-account"><Redirect to="/" /></Route>
                 <Route path="/privacy" component={PrivacyPolicy} />
                 <Route>
                   <ProtectedRouter />

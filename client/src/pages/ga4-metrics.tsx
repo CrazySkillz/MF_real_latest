@@ -1722,6 +1722,7 @@ export default function GA4Metrics() {
       .filter((property) => String(property?.propertyId || "").trim().length > 0)
       .filter((property) => [30, 365].includes(Number(property?.lookbackDays)));
   const ga4ConnectionUsable = !!ga4Connection?.connected && availableGA4Properties.length > 0;
+  const showAdditionalGa4Tabs = ga4ConnectionUsable && (typeof window === "undefined" || window.location.hostname !== "marketforensics-test.onrender.com");
   const primaryGA4PropertyId = String((availableGA4Properties.find((property) => property?.isPrimary) || availableGA4Properties[0])?.propertyId || "");
   const insightsAnalyticsHistoryMatchesSelectedProperty = isGA4InsightsAnalyticsHistoryInSelectedPropertyScope(
     selectedGA4PropertyId,
@@ -7097,8 +7098,17 @@ export default function GA4Metrics() {
             <>
               {/* Charts and Detailed Analytics */}
               <Tabs value={ga4ConnectionUsable ? activeTab : "overview"} onValueChange={handleActiveTabChange} className="space-y-6">
-                <TabsList className="grid w-full grid-cols-1">
+                <TabsList className={showAdditionalGa4Tabs ? "flex h-auto w-full justify-start gap-2 overflow-x-auto [&>button]:flex-1 [&>button]:min-w-max [&>button]:whitespace-nowrap" : "grid w-full grid-cols-1"}>
                   <TabsTrigger value="overview">Overview</TabsTrigger>
+                  {showAdditionalGa4Tabs && (
+                    <>
+                  <TabsTrigger value="campaigns">Campaign Comparison</TabsTrigger>
+                  <TabsTrigger value="kpis">KPIs</TabsTrigger>
+                  <TabsTrigger value="benchmarks">Benchmarks</TabsTrigger>
+                  <TabsTrigger value="insights">Insights</TabsTrigger>
+                  <TabsTrigger value="reports">Reports</TabsTrigger>
+                    </>
+                  )}
                 </TabsList>
 
                 {ga4DailyResp !== undefined && ga4PublicationDisplayFailed && (

@@ -5,6 +5,7 @@ import { BILLING_APP_ORIGIN, BILLING_PLANS, type BillingPlanId } from "@shared/b
 const stripeVersion = "2026-11-18.endive";
 const stripePriceId = z.string().regex(/^price_[a-zA-Z0-9]+$/);
 const stripeCustomerId = z.string().regex(/^cus_[a-zA-Z0-9]+$/);
+const checkoutSessionId = z.string().regex(/^cs_live_[a-zA-Z0-9]+$/);
 const liveObject = z.object({ livemode: z.literal(true) });
 export const billingPlanId = z.enum(["bronze", "silver", "gold"]);
 const priceDetails = liveObject.extend({
@@ -20,14 +21,29 @@ const subscription = liveObject.extend({
   metadata: z.object({ mimosaas_plan: billingPlanId.optional() }).optional(),
 });
 const checkoutSession = liveObject.extend({
-  id: z.string().regex(/^cs_live_[a-zA-Z0-9]+$/),
+  id: checkoutSessionId,
   mode: z.literal("subscription"),
   customer: stripeCustomerId,
   status: z.literal("open"),
-  metadata: z.object({ mimosaas_plan: billingPlanId, price_id: stripePriceId }),
+  metadata: z.object({ mimosaas_plan: billingPlanId, price_id: stripePriceId, signup_key: z.string().optional() }),
   url: z.string(),
 });
 const terminalSubscriptions = new Set(["canceled", "incomplete_expired"]);
+const enrollmentSession = liveObject.extend({
+  id: checkoutSessionId,
+  mode: z.literal("subscription"),
+  customer: stripeCustomerId,
+  status: z.string(),
+  payment_status: z.string(),
+  amount_total: z.number().int().nullable(),
+  currency: z.literal("eur"),
+  customer_details: z.object({ email: z.string().email() }),
+  metadata: z.object({ signup_key: z.string().regex(/^[a-f0-9]{64}$/), price_id: stripePriceId, mimosaas_plan: billingPlanId }),
+  line_items: z.object({
+    data: z.array(z.object({ price: z.object({ id: stripePriceId }), quantity: z.literal(1) })).length(1),
+    has_more: z.literal(false),
+  }),
+});
 
 export function verifyStripeBillingEvent(body: Buffer, header: string, secret: string, now: number): boolean {
   if (!secret.startsWith("whsec_")) return false;
@@ -89,10 +105,10 @@ export class StripeLiveBilling {
     }));
   }
 
-  async createCustomer(userId: string) {
+  async createCustomer(userId: string, email?: string) {
     const ownerHash = createHash("sha256").update(userId).digest("hex");
     const customer = await this.request(liveObject.extend({ id: stripeCustomerId }), "/customers",
-      new URLSearchParams(), `mimosaas-live-customer-${ownerHash}`);
+      new URLSearchParams(email ? { email } : undefined), `mimosaas-live-customer-${ownerHash}`);
     return customer.id;
   }
 
@@ -116,7 +132,7 @@ export class StripeLiveBilling {
     return { subscribed: false, manageBilling };
   }
 
-  async checkout(customerId: string, plan: BillingPlanId): Promise<string | null> {
+  async checkout(customerId: string, plan: BillingPlanId, signupKey?: string): Promise<string | null> {
     const price = await this.request(priceDetails, `/prices/${this.prices[plan]}`);
     if (price.id !== this.prices[plan]) throw new Error("Stripe returned an unexpected price");
     const params = new URLSearchParams({ customer: customerId, status: "open", limit: "100" });
@@ -125,7 +141,10 @@ export class StripeLiveBilling {
       .filter(session => session.success && session.data.customer === customerId)
       .map(session => session.success ? session.data : null)
       .filter(session => session !== null);
-    const matching = open.find(session => session.metadata.mimosaas_plan === plan && session.metadata.price_id === price.id);
+    const signupHash = signupKey && createHash("sha256").update(signupKey).digest("hex");
+    if (signupHash && open.some(session => session.metadata.signup_key !== signupHash)) return null;
+    const matching = open.find(session => session.metadata.mimosaas_plan === plan && session.metadata.price_id === price.id
+      && session.metadata.signup_key === signupHash);
     for (const session of open) {
       if (session.id !== matching?.id) {
         await this.request(liveObject, `/checkout/sessions/${session.id}/expire`, new URLSearchParams());
@@ -145,13 +164,29 @@ export class StripeLiveBilling {
       "metadata[price_id]": price.id,
       "subscription_data[metadata][mimosaas_plan]": plan,
       "subscription_data[metadata][mimosaas_price_id]": price.id,
-      success_url: `${BILLING_APP_ORIGIN}/?billing=success`,
-      cancel_url: `${BILLING_APP_ORIGIN}/`,
+      ...(signupHash ? {
+        "metadata[signup_key]": signupHash,
+        expires_at: String(Math.floor(Date.now() / 1000) + 35 * 60),
+      } : {}),
+      success_url: signupHash ? `${BILLING_APP_ORIGIN}/sign-up?payment=received` : `${BILLING_APP_ORIGIN}/?billing=success`,
+      cancel_url: signupHash ? `${BILLING_APP_ORIGIN}/sign-up` : `${BILLING_APP_ORIGIN}/`,
     }));
-    if (created.customer !== customerId || created.metadata.mimosaas_plan !== plan || created.metadata.price_id !== price.id) {
+    if (created.customer !== customerId || created.metadata.mimosaas_plan !== plan || created.metadata.price_id !== price.id
+      || created.metadata.signup_key !== signupHash) {
       throw new Error("Unexpected Stripe Checkout session");
     }
     return this.hostedUrl(created.url, "checkout.stripe.com");
+  }
+
+  async paidEnrollment(sessionId: string) {
+    if (!checkoutSessionId.safeParse(sessionId).success) return undefined;
+    const query = new URLSearchParams({ "expand[]": "line_items" });
+    const session = await this.request(enrollmentSession, `/checkout/sessions/${sessionId}?${query}`);
+    if (session.id !== sessionId || session.status !== "complete" || session.payment_status !== "paid"
+      || !session.amount_total || session.amount_total < 1 || session.line_items.data[0].price.id !== session.metadata.price_id) {
+      return undefined;
+    }
+    return { sessionId, customerId: session.customer, email: session.customer_details.email.trim().toLowerCase() };
   }
 
   async portal(customerId: string) {

@@ -1146,6 +1146,7 @@ process.on('uncaughtException', (error: Error) => {
         }
         if (liveBillingMode() === "active") {
           await db.execute(sql.raw(readFileSync(resolve(process.cwd(), 'migrations/0032_billing_customers.sql'), 'utf8')));
+          await db.execute(sql.raw(readFileSync(resolve(process.cwd(), 'migrations/0033_billing_enrollments.sql'), 'utf8')));
         }
         });
 

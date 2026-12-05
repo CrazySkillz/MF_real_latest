@@ -8,6 +8,14 @@ export const billingCustomers = pgTable("billing_customers", {
   customerId: text("customer_id").notNull().unique(),
 });
 
+export const billingEnrollments = pgTable("billing_enrollments", {
+  email: text("email").primaryKey(),
+  customerId: text("customer_id").notNull().unique(),
+  paidSessionId: text("paid_session_id").unique(),
+  invitationId: text("invitation_id"),
+});
+export type BillingEnrollment = typeof billingEnrollments.$inferSelect;
+
 // Clients table — top-level account entity scoped to a user
 export const clients = pgTable("clients", {
   id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),

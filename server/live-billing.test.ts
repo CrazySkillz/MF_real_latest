@@ -1,5 +1,6 @@
 import express, { type Express, type Request, type Response as ExpressResponse } from "express";
 import type { AddressInfo } from "node:net";
+import { createHash, createHmac } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BILLING_APP_ORIGIN } from "@shared/billing-plans";
 import { listLegacyBillingAccounts, registerLiveBilling } from "./live-billing";
@@ -16,7 +17,7 @@ const bronze = "price_bronzemonthly", silver = "price_silvermonthly", gold = "pr
 const lookupCustomer = vi.fn(async (_userId: string): Promise<string | undefined> => undefined);
 const routes = new Map<string, Function>();
 
-async function install() {
+async function install(paidSignup?: Parameters<typeof registerLiveBilling>[5]) {
   const app = {
     get(path: string, handler: Function) { routes.set(`GET ${path}`, handler); },
     post(path: string, ...handlers: Function[]) { routes.set(`POST ${path}`, handlers.at(-1)!); },
@@ -27,17 +28,17 @@ async function install() {
     async withBillingCustomer<T>(userId: string, createCustomer: () => Promise<string>, action: (id: string) => Promise<T>) {
       return action(await lookupCustomer(userId) ?? await createCustomer());
     },
-  }, req => req.get("X-Test-User") || "", getCreatedAt, listAccounts);
+  }, req => req.get("X-Test-User") || "", getCreatedAt, listAccounts, paidSignup);
 }
 
-async function invoke(path: string, { user = "user_new", origin = BILLING_APP_ORIGIN, body, internal = false }:
-  { user?: string; origin?: string; body?: unknown; internal?: boolean } = {}) {
+async function invoke(path: string, { user = "user_new", origin = BILLING_APP_ORIGIN, body, internal = false, signature }:
+  { user?: string; origin?: string; body?: unknown; internal?: boolean; signature?: string } = {}) {
   const result: { status: number; body?: unknown } = { status: 200 };
   const req = {
     body,
     socket: { remoteAddress: "127.0.0.1" },
     headers: internal ? { "x-internal-auto-refresh-token": getInternalAutoRefreshToken() } : {},
-    get(name: string) { return ({ "X-Test-User": user, Origin: origin })[name]; },
+    get(name: string) { return ({ "X-Test-User": user, Origin: origin, "Stripe-Signature": signature })[name]; },
   } as Request;
   const res = {
     status(code: number) { result.status = code; return this; },
@@ -114,7 +115,11 @@ describe("Live billing launch", () => {
     expect(await invoke("USE /api")).toMatchObject({ continued: false, status: 402 });
     expect(await invoke("USE /api", { internal: true })).toMatchObject({ continued: true });
     expect(await invoke("GET /api/billing/status", { user: "" })).toMatchObject({ status: 401 });
+    expect(await invoke("GET /api/billing/plans", { user: "" })).toMatchObject({
+      status: 200, body: { checkoutReady: false, plans: [{ label: "Bronze" }, { label: "Silver" }, { label: "Gold" }] },
+    });
     expect(routes.has("POST /api/billing/checkout")).toBe(false);
+    expect(routes.has("POST /api/billing/enroll")).toBe(false);
     expect(stripeFetch).not.toHaveBeenCalled();
   });
 
@@ -160,6 +165,86 @@ describe("Live billing launch", () => {
     expect(await invoke("USE /api")).toMatchObject({ continued: true });
     expect((await invoke("GET /api/billing/status")).body).toEqual({ enabled: true, access: "subscription" });
   });
+});
+
+it("offers payment before account creation and only invites after a genuine paid checkout", async () => {
+  activeConfiguration();
+  const email = "customer@example.test";
+  const checkoutKey = "db1bc4c8-16a4-4f94-9f7e-d3856d236347";
+  const hash = createHash("sha256").update(checkoutKey).digest("hex");
+  const checkoutSession = {
+    id: "cs_live_payfirst",
+    mode: "subscription",
+    livemode: true,
+    status: "open",
+    customer,
+    metadata: { mimosaas_plan: "silver", price_id: silver, signup_key: hash },
+    url: "https://checkout.stripe.com/c/pay/cs_live_payfirst",
+  };
+  const invitePaidCustomer = vi.fn(async () => "inv_paid");
+  let pending: import("@shared/schema").BillingEnrollment | undefined;
+  await install({
+    isRestricted: async () => true,
+    emailHasAccount: async () => false,
+    async withBillingEnrollment(_email, work) {
+      return work(pending, async value => { pending = { email, ...value }; });
+    },
+    invitePaidCustomer,
+    getVerifiedEnrollment: async () => ({ email, customerId: customer }),
+    async claimBillingEnrollment(_userId, address, id) {
+      return pending?.email === address && pending.customerId === id && pending.invitationId ? id : undefined;
+    },
+  });
+  expect((await invoke("GET /api/billing/plans", { user: "" })).body).toMatchObject({ checkoutReady: true });
+  const body = { plan: "silver", email: "Customer@example.test", checkoutKey };
+  expect(await invoke("POST /api/billing/enroll", { body, user: "", origin: "https://example.test" })).toMatchObject({ status: 403 });
+  stripeFetch
+    .mockResolvedValueOnce(Response.json({ livemode: true, id: customer }))
+    .mockResolvedValueOnce(mockPrice(silver))
+    .mockResolvedValueOnce(Response.json({ data: [], has_more: false }))
+    .mockResolvedValueOnce(Response.json({ data: [], has_more: false }))
+    .mockResolvedValueOnce(Response.json(checkoutSession));
+  expect(await invoke("POST /api/billing/enroll", { body, user: "" })).toMatchObject({ status: 200, body: { url: checkoutSession.url } });
+  expect(invitePaidCustomer).not.toHaveBeenCalled();
+  expect(await invoke("USE /api")).toMatchObject({ status: 402 });
+
+  stripeFetch.mockResolvedValueOnce(mockPrice(silver))
+    .mockResolvedValueOnce(Response.json({ data: [checkoutSession], has_more: false }));
+  expect(await invoke("POST /api/billing/enroll", { user: "", body: {
+    ...body, checkoutKey: "0af1a487-9372-4155-918a-4fda10967836",
+  } })).toMatchObject({ status: 409 });
+
+  const paidEvent = Buffer.from(JSON.stringify({
+    type: "checkout.session.completed", livemode: true, data: { object: checkoutSession },
+  }));
+  const timestamp = Math.floor(Date.now() / 1000);
+  const digest = createHmac("sha256", "whsec_example").update(`${timestamp}.`).update(paidEvent).digest("hex");
+  const signature = `t=${timestamp},v1=${digest}`;
+  const sendWebhook = () => invoke("POST /api/billing/stripe/webhook", { body: paidEvent, signature, user: "" });
+  expect(await invoke("POST /api/billing/stripe/webhook", { body: paidEvent, user: "" })).toMatchObject({ status: 400 });
+  const completeSession = {
+    ...checkoutSession,
+    status: "complete",
+    amount_total: 1000,
+    currency: "eur",
+    customer_details: { email },
+    line_items: { has_more: false, data: [{ quantity: 1, price: { id: silver } }] },
+  };
+  stripeFetch.mockResolvedValueOnce(Response.json({ ...completeSession, payment_status: "unpaid" }));
+  expect(await sendWebhook()).toMatchObject({ status: 204 });
+  expect(invitePaidCustomer).not.toHaveBeenCalled();
+
+  stripeFetch.mockResolvedValueOnce(Response.json({ ...completeSession, payment_status: "paid" }))
+    .mockResolvedValueOnce(Response.json({ ...completeSession, payment_status: "paid" }));
+  expect(await sendWebhook()).toMatchObject({ status: 204 });
+  expect(await sendWebhook()).toMatchObject({ status: 204 });
+  expect(invitePaidCustomer).toHaveBeenCalledTimes(1);
+  expect(invitePaidCustomer).toHaveBeenCalledWith(email, customer);
+
+  stripeFetch.mockResolvedValueOnce(Response.json({
+    has_more: false, data: [{ id: "sub_paid", livemode: true, customer, status: "active", metadata: { mimosaas_plan: "silver" } }],
+  }));
+  expect(await invoke("USE /api")).toMatchObject({ continued: true });
 });
 
 it("serves the preview over HTTP while keeping existing campaign access and gating new accounts", async () => {

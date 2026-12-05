@@ -25,8 +25,10 @@ function evaluate(code: string, bindings: Record<string, unknown>) {
 function renderRoute(path: string) {
   const source = parse("client/src/App.tsx");
   const router = source.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === "ProtectedRouter") as ts.FunctionDeclaration;
-  const returned = router.body!.statements.find(ts.isReturnStatement)!;
-  const bindings: Record<string, unknown> = { React, Route, Switch, Redirect, Suspense: React.Suspense };
+  const bindings: Record<string, unknown> = {
+    React, Route, Switch, Redirect, Suspense: React.Suspense, useEffect: React.useEffect,
+    isLiveBillingSite: () => false,
+  };
   for (const node of find(source, node => ts.isJsxAttribute(node) && node.name.getText(source) === "component")) {
     const attribute = node as ts.JsxAttribute;
     const name = (attribute.initializer as ts.JsxExpression).expression!.getText(source);
@@ -34,8 +36,8 @@ function renderRoute(path: string) {
   }
   bindings.ClientProvider = bindings.WelcomeGate = ({ children }: { children: React.ReactNode }) => children;
   bindings.PageLoading = () => null;
-  const tree = evaluate(`return (${returned.expression!.getText(source)});`, bindings);
-  return renderToString(React.createElement(Router, { ssrPath: path }, tree));
+  const ProtectedRouter = evaluate(`${router.getText(source)}\nreturn ProtectedRouter;`, bindings);
+  return renderToString(React.createElement(Router, { ssrPath: path }, React.createElement(ProtectedRouter)));
 }
 
 describe("V1-125 obsolete Dashboard removal", () => {

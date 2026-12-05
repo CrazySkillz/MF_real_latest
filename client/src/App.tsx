@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo } from "react";
-import { Switch, Route, Redirect, useLocation } from "wouter";
+import { Link, Switch, Route, Redirect, useLocation } from "wouter";
 import { createAppQueryClient } from "./lib/queryClient";
 import { QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
@@ -43,8 +43,11 @@ import ClientsPage from "@/pages/clients";
 import HomePage from "@/pages/home";
 import NotFound from "@/pages/not-found";
 import PrivacyPolicy from "@/pages/privacy";
-import { BillingGate, isLiveBillingSite } from "@/components/BillingGate";
+import { BillingGate, billingStatusQueryKey, isLiveBillingSite } from "@/components/BillingGate";
+import { MarketingAccountLayout, marketingClerkAppearance } from "@/components/MarketingAccountLayout";
 import { PublicPricing } from "@/components/PricingComparison";
+import { Button } from "@/components/ui/button";
+import type { BillingStatus } from "@shared/billing-plans";
 import { dismissGA4AlertHighlightOnOutsideClick } from "@/lib/ga4-alert-highlight";
 
 function PageLoading() {
@@ -63,24 +66,75 @@ function PaidAccountActivation() {
   const hasTicket = Boolean(new URLSearchParams(window.location.search).get("__clerk_ticket"));
   if (!hasTicket || isError || data?.checkoutReady === false) return <PublicPricing />;
   return (
-    <main className="flex min-h-screen items-center justify-center bg-background px-5 py-10">
-      {data?.checkoutReady
-        ? <SignUp signInUrl="/sign-in" fallbackRedirectUrl="/" />
-        : <p role="status">Checking your account setup link…</p>}
-    </main>
+    <MarketingAccountLayout>
+      <div className="grid place-items-center px-4 py-10 sm:py-14">
+        {data?.checkoutReady
+          ? <SignUp signInUrl="/sign-in" fallbackRedirectUrl="/" appearance={marketingClerkAppearance} />
+          : <p role="status">Checking your account setup link…</p>}
+      </div>
+    </MarketingAccountLayout>
   );
 }
 
-function AuthPage() {
+function SignedInLogin() {
+  const { signOut } = useAuth();
+  const billing = useQuery<BillingStatus>({ queryKey: billingStatusQueryKey });
+  if (billing.data?.enabled === false || (billing.data?.enabled && billing.data.access !== "choose_plan")) {
+    return <Redirect to="/" />;
+  }
+  return (
+    <MarketingAccountLayout>
+      <section className="mx-auto max-w-xl px-4 py-12 text-center">
+        <h1 className="text-3xl font-semibold tracking-tight">Log in</h1>
+        <p className="my-4 text-muted-foreground" role="status">
+          {billing.isPending ? "Checking your account…" : billing.isError
+            ? "We couldn’t verify this account’s access."
+            : "This account needs a subscription to open campaigns."}
+        </p>
+        {!billing.isPending && (
+          <div className="flex flex-wrap justify-center gap-3">
+            <Button onClick={() => void signOut({ redirectUrl: "/sign-in" })}>Use a different account</Button>
+            <Button variant="outline" asChild><Link href="/sign-up">Compare plans</Link></Button>
+          </div>
+        )}
+      </section>
+    </MarketingAccountLayout>
+  );
+}
+
+function AuthPage({ loading = false }: { loading?: boolean }) {
   const [location, setLocation] = useLocation();
+  const { isSignedIn } = useAuth();
   const isSignUp = location === "/sign-up";
-  if (isLiveBillingSite() && isSignUp) return <PublicPricing />;
-  if (isLiveBillingSite() && location === "/activate-account") return <PaidAccountActivation />;
+  const live = isLiveBillingSite();
+  if (loading) {
+    if (!live || (!isSignUp && location !== "/sign-in" && location !== "/activate-account")) return <PageLoading />;
+    return (
+      <MarketingAccountLayout>
+        <p role="status" className="px-4 py-12 text-center text-muted-foreground">Loading…</p>
+      </MarketingAccountLayout>
+    );
+  }
+  if (live && isSignUp) {
+    return isSignedIn ? <BillingGate><PublicPricing signedIn /></BillingGate> : <PublicPricing />;
+  }
+  if (isSignedIn) return live ? <SignedInLogin /> : <Redirect to="/" />;
+  if (live && location === "/activate-account") return <PaidAccountActivation />;
 
   // Redirect any non-auth URL to /sign-in
   if (location !== "/sign-in" && location !== "/sign-up") {
     setLocation("/sign-in");
     return null;
+  }
+
+  if (live) {
+    return (
+      <MarketingAccountLayout footer={<Link href="/sign-up" className="font-medium hover:underline">Sign up</Link>}>
+        <div className="grid place-items-center px-4 py-10 sm:py-14">
+          <SignIn signUpUrl="/sign-up" fallbackRedirectUrl="/" appearance={marketingClerkAppearance} />
+        </div>
+      </MarketingAccountLayout>
+    );
   }
 
   return (
@@ -202,12 +256,7 @@ function App() {
 
           {/* Loading state while Clerk initializes */}
           <ClerkLoading>
-            <div className="min-h-screen w-full flex items-center justify-center bg-gray-50">
-              <div className="text-center">
-                <div className="w-8 h-8 border-4 border-blue-500 border-t-transparent rounded-full animate-spin mx-auto mb-4"></div>
-                <p className="text-muted-foreground">Loading...</p>
-              </div>
-            </div>
+            <AuthPage loading />
           </ClerkLoading>
 
           <ClerkLoaded>
@@ -215,9 +264,9 @@ function App() {
             <SignedOut>
               <Switch>
                 <Route path="/privacy" component={PrivacyPolicy} />
-                <Route path="/sign-in" component={AuthPage} />
-                <Route path="/sign-up" component={AuthPage} />
-                <Route path="/activate-account" component={AuthPage} />
+                <Route path="/sign-in"><AuthPage /></Route>
+                <Route path="/sign-up"><AuthPage /></Route>
+                <Route path="/activate-account"><AuthPage /></Route>
                 {/* Redirect everything else to sign-in */}
                 <Route>
                   <AuthPage />
@@ -228,8 +277,8 @@ function App() {
             {/* Protected app routes */}
             <SignedIn>
               <Switch>
-                <Route path="/sign-in"><Redirect to="/" /></Route>
-                <Route path="/sign-up"><Redirect to="/" /></Route>
+                <Route path="/sign-in"><AuthPage /></Route>
+                <Route path="/sign-up"><AuthPage /></Route>
                 <Route path="/activate-account"><Redirect to="/" /></Route>
                 <Route path="/privacy" component={PrivacyPolicy} />
                 <Route>

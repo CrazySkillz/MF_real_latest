@@ -879,8 +879,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
     if (user.id !== userId) throw new Error("Clerk returned an unexpected account");
     return user.createdAt;
   }, (offset, limit) => clerkClient.users.getUserList({ offset, limit, orderBy: "+created_at" }), {
-    withBillingEnrollment: storage.withBillingEnrollment.bind(storage),
-    claimBillingEnrollment: storage.claimBillingEnrollment.bind(storage),
+    withBillingEnrollment: (email, operation) => storage.withBillingEnrollment(email, operation),
+    claimBillingEnrollment: (userId, email, customerId) => storage.claimBillingEnrollment(userId, email, customerId),
     async isRestricted() {
       const response = await fetch("https://clerk.mimosaas.app/v1/environment", {
         signal: AbortSignal.timeout(6000),

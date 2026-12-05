@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import type { Notification } from "@shared/schema";
 import { UserButton } from "@clerk/clerk-react";
+import { SandboxManageBillingButton, isStripeSandboxApp } from "@/components/SandboxBillingGate";
 
 export default function Navigation() {
   const [location, setLocation] = useLocation();
@@ -74,6 +75,7 @@ export default function Navigation() {
             </span>
           </Button>
 
+          {isStripeSandboxApp() && <SandboxManageBillingButton />}
           <UserButton afterSignOutUrl="/sign-in" />
         </div>
       </div>

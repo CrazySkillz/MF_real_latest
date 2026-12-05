@@ -43,6 +43,7 @@ import ClientsPage from "@/pages/clients";
 import HomePage from "@/pages/home";
 import NotFound from "@/pages/not-found";
 import PrivacyPolicy from "@/pages/privacy";
+import { SandboxBillingGate, isStripeSandboxApp } from "@/components/SandboxBillingGate";
 import { dismissGA4AlertHighlightOnOutsideClick } from "@/lib/ga4-alert-highlight";
 
 function PageLoading() {
@@ -213,7 +214,9 @@ function App() {
                 <Route path="/sign-up"><Redirect to="/" /></Route>
                 <Route path="/privacy" component={PrivacyPolicy} />
                 <Route>
-                  <ProtectedRouter />
+                  {isStripeSandboxApp() ? (
+                    <SandboxBillingGate><ProtectedRouter /></SandboxBillingGate>
+                  ) : <ProtectedRouter />}
                 </Route>
               </Switch>
             </SignedIn>

@@ -4,6 +4,7 @@ import type { Express } from "express";
 import { urlencoded } from "express";
 import { createServer, type Server } from "http";
 import { getAuth } from "@clerk/express";
+import { registerStripeSandboxBilling } from "./stripe-sandbox-billing";
 import { storage, type GA4RefreshWriteInput } from "./storage";
 import { insertCampaignSchema, insertMetricSchema, insertIntegrationSchema, insertPerformanceDataSchema, insertGA4ConnectionSchema, insertGoogleSheetsConnectionSchema, insertLinkedInConnectionSchema, insertKPISchema, insertKPIProgressSchema, insertBenchmarkSchema, insertBenchmarkHistorySchema, insertLinkedInReportSchema, insertAttributionModelSchema, insertCustomerJourneySchema, insertTouchpointSchema, ga4Connections, spendSources as spendSourcesTable, spendRecords as spendRecordsTable, revenueSources as revenueSourcesTable, revenueRecords as revenueRecordsTable, hubspotConnections as hubspotConnectionsTable, shopifyConnections as shopifyConnectionsTable } from "@shared/schema";
 import { z } from "zod";
@@ -871,6 +872,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       ts: new Date().toISOString(),
     });
   });
+
+  registerStripeSandboxBilling(app, storage, req => getActorId(req));
 
   // ── Dashboard data endpoints ────────────────────────────────────────────
   app.get("/api/metrics", async (req, res, next) => {

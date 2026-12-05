@@ -130,7 +130,7 @@ function ProtectedRouter() {
     return () => document.removeEventListener("click", handlePageClick, true);
   }, []);
 
-  return (
+  const routes = (
     <ClientProvider>
       <WelcomeGate>
         <Suspense fallback={<PageLoading />}>
@@ -168,6 +168,7 @@ function ProtectedRouter() {
       </WelcomeGate>
     </ClientProvider>
   );
+  return isLiveBillingSite() ? <BillingGate>{routes}</BillingGate> : routes;
 }
 
 function App() {
@@ -214,9 +215,7 @@ function App() {
                 <Route path="/sign-up"><Redirect to="/" /></Route>
                 <Route path="/privacy" component={PrivacyPolicy} />
                 <Route>
-                  {isLiveBillingSite() ? (
-                    <BillingGate><ProtectedRouter /></BillingGate>
-                  ) : <ProtectedRouter />}
+                  <ProtectedRouter />
                 </Route>
               </Switch>
             </SignedIn>

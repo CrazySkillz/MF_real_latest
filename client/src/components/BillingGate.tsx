@@ -1,12 +1,12 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { useAuth } from "@clerk/clerk-react";
 import { Button } from "@/components/ui/button";
+import { MarketingAccountLayout } from "@/components/MarketingAccountLayout";
 import { PricingComparison } from "@/components/PricingComparison";
 import { apiRequest } from "@/lib/queryClient";
 import { BILLING_APP_ORIGIN, type BillingPlanId, type BillingStatus } from "@shared/billing-plans";
 
-const queryKey = ["/api/billing/status"];
+export const billingStatusQueryKey = ["/api/billing/status"];
 export const isLiveBillingSite = () => window.location.origin === BILLING_APP_ORIGIN;
 
 function useBillingAction() {
@@ -22,11 +22,10 @@ function useBillingAction() {
 }
 
 export function BillingGate({ children }: { children: ReactNode }) {
-  const { signOut } = useAuth();
   const checkoutReturned = new URLSearchParams(window.location.search).get("billing") === "success";
   const [awaitingPayment, setAwaitingPayment] = useState(checkoutReturned);
   const billing = useQuery<BillingStatus>({
-    queryKey,
+    queryKey: billingStatusQueryKey,
     staleTime: 30_000,
     refetchOnWindowFocus: true,
     refetchInterval: query => query.state.data?.enabled === false ? false : awaitingPayment ? 2500 : 30_000,
@@ -52,10 +51,9 @@ export function BillingGate({ children }: { children: ReactNode }) {
 
   if (!billing.isError && hasAccess) return <>{children}</>;
 
-  const signOutButton = <Button variant="outline" size="sm" onClick={() => void signOut({ redirectUrl: "/sign-up" })}>Sign out</Button>;
   if (!billing.isError && planOptions) {
     return (
-      <PricingComparison plans={planOptions.plans} checkoutReady={planOptions.checkoutReady} navigation={signOutButton}
+      <PricingComparison plans={planOptions.plans} checkoutReady={planOptions.checkoutReady}
         onSubscribe={planOptions.manageBilling ? undefined : plan => action.mutate(plan)} busy={action.isPending || awaitingPayment}>
         <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
           {awaitingPayment && <p role="status">Checking your payment with Stripe…</p>}
@@ -68,14 +66,9 @@ export function BillingGate({ children }: { children: ReactNode }) {
   }
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-background px-5 py-10">
-      <section className="w-full max-w-4xl" aria-labelledby="billing-title">
-        <div className="mb-6 flex items-center justify-between gap-3">
-          <h1 id="billing-title" className="text-2xl font-semibold sm:text-3xl">
-            MimoSaaS
-          </h1>
-          {signOutButton}
-        </div>
+    <MarketingAccountLayout footer={<a href="/sign-in" className="font-medium hover:underline">Log in</a>}>
+      <section className="mx-auto max-w-xl px-5 py-12 text-center" aria-labelledby="billing-title">
+        <h1 id="billing-title" className="mb-4 text-2xl font-semibold sm:text-3xl">Account access</h1>
         {billing.isPending && <p role="status">Checking your account…</p>}
         {billing.isError && (
           <div className="space-y-4">
@@ -84,12 +77,12 @@ export function BillingGate({ children }: { children: ReactNode }) {
           </div>
         )}
       </section>
-    </main>
+    </MarketingAccountLayout>
   );
 }
 
 export function ManageBillingButton() {
-  const { data } = useQuery<BillingStatus>({ queryKey, enabled: false });
+  const { data } = useQuery<BillingStatus>({ queryKey: billingStatusQueryKey, enabled: false });
   const action = useBillingAction();
   if (!data?.enabled || data.access !== "subscription") return null;
   return (

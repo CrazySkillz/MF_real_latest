@@ -42,7 +42,7 @@ The current release is GA4-first:
 
 | Surface | Route | Current behavior |
 | --- | --- | --- |
-| Sign in | `/sign-in` | Clerk-hosted sign-in UI. Successful sign-in returns to `/`. |
+| Sign in | `/sign-in` | The branded Clerk sign-in opens the app after authentication. An account awaiting a subscription can switch accounts from this page. |
 | Sign up | `/sign-up` | The live app opens a public Bronze, Silver, and Gold comparison. During the preview the table is visible and checkout is unavailable. Test uses its existing Clerk sign-up flow. |
 | Account setup | `/activate-account` | When live checkout is enabled, new customers receive a Clerk invitation once Stripe confirms payment. |
 | Account menu | Global top navigation | Clerk account management and sign-out actions. Clerk development-mode branding depends on the configured Clerk instance, not this app's page code. |

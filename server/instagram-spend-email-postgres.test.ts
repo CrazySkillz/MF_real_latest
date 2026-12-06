@@ -53,8 +53,8 @@ describe.skipIf(!url)("Instagram email spend persistence", () => {
       await pool.query(`CREATE TABLE "${getTableName(table)}" (${columns.join(",")})`);
     }
     for (const id of ["a", "b"]) {
-      await database.current.insert(schema.campaigns).values({ id: `campaign-${id}`, ownerId: `owner-${id}`, name: id, currency: "EUR", reportingTimeZone: "Europe/London" });
-      await database.current.insert(schema.ga4Connections).values({ id: `ga4-${id}`, campaignId: `campaign-${id}`, propertyId: id, method: "oauth", isActive: true });
+      await database.current.insert(schema.campaigns).values({ id: `campaign-${id}`, ownerId: `owner-${id}`, name: id, currency: "EUR", reportingTimeZone: "Europe/London", ga4CampaignFilter: id });
+      await database.current.insert(schema.ga4Connections).values({ id: `ga4-${id}`, campaignId: `campaign-${id}`, propertyId: id === "a" ? "101" : "102", method: "access_token", isActive: true });
     }
     await database.current.insert(schema.spendSources).values({ id: "other-source", campaignId: "campaign-b", sourceType: "csv", platformContext: "ga4", currency: "EUR" });
     await database.current.insert(schema.spendRecords).values({ id: "other-record", campaignId: "campaign-b", spendSourceId: "other-source", date: "2026-12-03", spend: "9.99", currency: "EUR" });
@@ -71,6 +71,7 @@ describe.skipIf(!url)("Instagram email spend persistence", () => {
     const before = (await pool.query("SELECT * FROM campaigns ORDER BY id")).rows;
     const first = await storage.importInstagramSpendEmail(binding, days);
     expect(first).toMatchObject({ updatedDays: 2, totalSpend: 1.92 });
+    expect((await pool.query("SELECT count(*)::int AS count FROM ga4_refresh_work")).rows[0].count).toBe(0);
     expect(await storage.getSpendTotalForRange(binding.campaignId, "2026-12-03", "2026-12-04", "ga4")).toMatchObject({ totalSpend: 1.92, currency: "EUR", sourceIds: [first.sourceId] });
     expect(await storage.importInstagramSpendEmail(binding, days)).toMatchObject({ sourceId: first.sourceId, updatedDays: 0, totalSpend: 1.92 });
     const originalDec3 = (await pool.query("SELECT id FROM spend_records WHERE spend_source_id = $1 AND date = '2026-12-03'", [first.sourceId])).rows;
@@ -82,6 +83,8 @@ describe.skipIf(!url)("Instagram email spend persistence", () => {
     expect(await storage.getSpendTotalForRange("campaign-b", "2026-12-03", "2026-12-04", "ga4")).toMatchObject({ totalSpend: 9.99 });
     expect((await pool.query("SELECT * FROM campaigns ORDER BY id")).rows).toEqual(before);
     await expect(storage.replaceCsvSpendSourceWithRecords(binding.campaignId, first.sourceId, { campaignId: binding.campaignId, sourceType: "csv" }, [])).rejects.toThrow("updated by email");
+    // Disconnect before testing deletion so this exercises removal without a financial recompute.
+    await pool.query("UPDATE campaigns SET ga4_campaign_filter = NULL WHERE id = $1", [binding.campaignId]);
     expect(await storage.deleteSpendSourceWithRecords(binding.campaignId, first.sourceId, "ga4")).toBe(true);
     await expect(storage.importInstagramSpendEmail(binding, days)).rejects.toThrow("removed or changed");
     expect(await storage.getSpendTotalForRange(binding.campaignId, "2026-12-03", "2026-12-04", "ga4")).toMatchObject({ totalSpend: 0 });
@@ -93,5 +96,17 @@ describe.skipIf(!url)("Instagram email spend persistence", () => {
     await database.current.insert(schema.spendSources).values({ id: "api-source", campaignId: "campaign-b", sourceType: "ad_platforms", platformContext: "ga4", mappingConfig: '{"platform":"instagram"}' });
     await expect(storage.importInstagramSpendEmail({ ...binding, campaignId: "campaign-b", ownerId: "owner-b" }, days)).rejects.toThrow("already exists");
     expect((await pool.query("SELECT count(*)::int AS count FROM spend_records WHERE campaign_id = 'campaign-b'")).rows[0].count).toBe(1);
+  });
+
+  it("retries a delivery later when a campaign already has a publication in progress", async () => {
+    const work = {
+      campaignId: binding.campaignId, dueAt: new Date(), reportingDate: "2026-12-05",
+      scopeHash: "existing-publication", scope: {}, status: "pending",
+    };
+    await database.current.insert(schema.ga4RefreshWork).values(work);
+    const days = readInstagramSpendEmailCsv(csv, binding, reportDate);
+    await expect(storage.importInstagramSpendEmail(binding, days)).rejects.toThrow("GA4_REFRESH_PUBLICATION_BUSY");
+    const { rows } = await pool.query("SELECT status, scope_hash FROM ga4_refresh_work WHERE campaign_id = $1", [binding.campaignId]);
+    expect(rows).toEqual([{ status: "pending", scope_hash: work.scopeHash }]);
   });
 });

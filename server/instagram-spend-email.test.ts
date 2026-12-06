@@ -82,9 +82,11 @@ const attachmentId = "2a0c9ce0-3112-4728-976e-47ddcd16a318";
 
 async function postEmail(options: {
   enabled?: boolean; signed?: boolean; stale?: boolean; dkim?: string; sender?: string; recipient?: string;
-  includeFile?: boolean; pivot?: Buffer; downloadHost?: string;
+  includeFile?: boolean; pivot?: Buffer; downloadHost?: string; automatic?: boolean; savedSelection?: string;
 } = {}) {
-  const config = options.pivot ? { ...binding, metaCampaignName: "CC_test – Instagram spend" } : binding;
+  const config = options.automatic ? {
+    recipient: binding.recipient, sender: binding.sender, campaignId: binding.campaignId,
+  } : options.pivot ? { ...binding, metaCampaignName: "CC_test – Instagram spend" } : binding;
   vi.stubEnv("INSTAGRAM_SPEND_EMAIL_BINDING", options.enabled === false ? "" : JSON.stringify(config));
   vi.stubEnv("INSTAGRAM_SPEND_RESEND_WEBHOOK_SECRET", `whsec_${signingKey.toString("base64")}`);
   vi.stubEnv("INSTAGRAM_SPEND_RESEND_API_KEY", "test-resend-key");
@@ -122,9 +124,13 @@ async function postEmail(options: {
     });
   });
   vi.stubGlobal("fetch", fetchMock);
-  const storage = { importInstagramSpendEmail: vi.fn(async (_binding, days: importer.InstagramSpendEmailDay[]) => ({
-    sourceId: "test-source", updatedDays: days.length, totalSpend: days.reduce((sum, day) => sum + day.cents, 0) / 100,
-  })) };
+  const storage = {
+    getCampaign: vi.fn(async () => ({ ...binding, status: "active", reportingTimeZone: binding.timeZone })),
+    getSpendSource: vi.fn(async () => options.savedSelection ? { mappingConfig: JSON.stringify({ metaCampaignName: options.savedSelection }) } : undefined),
+    importInstagramSpendEmail: vi.fn(async (_binding, days: importer.InstagramSpendEmailDay[]) => ({
+      sourceId: "test-source", updatedDays: days.length, totalSpend: days.reduce((sum, day) => sum + day.cents, 0) / 100,
+    })),
+  };
   const result = await new Promise<{ status: number; body?: unknown }>((resolve, reject) => {
     const res = { code: 200, status(code: number) { this.code = code; return this; },
       json(value: unknown) { resolve({ status: this.code, body: value }); }, sendStatus(code: number) { resolve({ status: code }); } };
@@ -153,11 +159,23 @@ describe("Instagram Spend email webhook", () => {
   });
 
   it("reads a daily pivot CSV as a verified email attachment", async () => {
-    const result = await postEmail({ pivot: pivotCsv });
+    const result = await postEmail({ pivot: pivotCsv, automatic: true });
     expect(result).toMatchObject({ status: 200, body: { success: true, updatedDays: 2, totalSpend: 1.92, currency: "EUR" } });
     const [scope, days] = result.save.mock.calls[0];
-    expect(scope).toMatchObject({ ownerId: binding.ownerId, campaignId: binding.campaignId });
+    expect(scope).toMatchObject({
+      ownerId: binding.ownerId, campaignId: binding.campaignId, currency: binding.currency,
+      timeZone: binding.timeZone, metaCampaignName: "CC_test – Instagram spend",
+    });
     expect(days.map(({ date, cents }) => [date, cents]).sort()).toEqual([["2026-12-03", 150], ["2026-12-04", 42]]);
+  });
+
+  it("rejects an ambiguous first report and keeps the existing campaign on later imports", async () => {
+    const multiCampaignCsv = Buffer.concat([csv, Buffer.from("Different campaign,instagram,2026-12-03,99\n")]);
+    const first = await postEmail({ pivot: multiCampaignCsv, automatic: true });
+    expect(first.status).toBe(422);
+    expect(first.save).not.toHaveBeenCalled();
+    const followUp = await postEmail({ pivot: multiCampaignCsv, automatic: true, savedSelection: binding.metaCampaignName });
+    expect(followUp.body).toMatchObject({ updatedDays: 2, totalSpend: 1.92 });
   });
 
   it.each([

@@ -1763,13 +1763,17 @@ export class DatabaseStorage implements IStorage {
 
   // Serialize an ordinary input edit with owned publication. Invalidating the work
   // identity also rejects edit-then-restore; comparing current field values cannot.
-  private async writeGA4RefreshInputChange<T>(campaignId: string | null | undefined | string[], write: (tx: any) => Promise<T>, lockTimeoutMs = 0, revenueChange = false, preserveRevenueWork = true, credentialsOnly?: () => boolean, forceFinancialPublication = false, targetDefinitionOnly = false): Promise<T> {
+  private async writeGA4RefreshInputChange<T>(campaignId: string | null | undefined | string[], write: (tx: any) => Promise<T>, lockTimeoutMs = 0, revenueChange = false, preserveRevenueWork = true, credentialsOnly?: () => boolean, forceFinancialPublication = false, invalidateOnlyUnfinished: boolean | "scheduled_spend" = false): Promise<T> {
     const campaignIds = Array.from(new Set((Array.isArray(campaignId) ? campaignId : [campaignId]).filter((id): id is string => Boolean(id)))).sort();
     return db.transaction(async (tx: any) => {
       if (lockTimeoutMs > 0) await tx.execute(sql`SELECT set_config('lock_timeout', ${`${lockTimeoutMs}ms`}, true)`);
       if (campaignIds.length) {
         const parents = await tx.select({ id: campaigns.id }).from(campaigns).where(inArray(campaigns.id, campaignIds)).orderBy(campaigns.id).for("update");
         if (parents.length !== campaignIds.length) throw new Error("GA4_REFRESH_TARGET_SCOPE_CHANGED");
+        // A scheduled-spend write must never interrupt a publication or queue a new one.
+        if (invalidateOnlyUnfinished === "scheduled_spend") {
+          for (const id of campaignIds) await this.readGA4PublicationVersion(tx, id);
+        }
       }
       const result = await write(tx);
       // Credential renewal keeps the same source facts. Decide after the locked
@@ -1787,9 +1791,9 @@ export class DatabaseStorage implements IStorage {
           .where(and(inArray(ga4RefreshWork.campaignId, campaignIds), ne(ga4RefreshWork.status, 'completed'),
             sql`${ga4RefreshWork.scopeHash} NOT LIKE 'invalidated:%'`));
         const invalidated = await tx.update(ga4RefreshWork).set({
-          // Targets do not change published source facts. Still advance xmin to
-          // reject stale derived writers, and revoke any unfinished owner.
-          scopeHash: targetDefinitionOnly ? sql`CASE WHEN ${ga4RefreshWork.status} = 'completed' THEN ${ga4RefreshWork.scopeHash} ELSE 'invalidated:' || ${ga4RefreshWork.id} END` : sql`'invalidated:' || ${ga4RefreshWork.id}`,
+          // Keep completed versions for target edits and spend awaiting the regular schedule.
+          // Still advance xmin to reject stale derived writers.
+          scopeHash: invalidateOnlyUnfinished ? sql`CASE WHEN ${ga4RefreshWork.status} = 'completed' THEN ${ga4RefreshWork.scopeHash} ELSE 'invalidated:' || ${ga4RefreshWork.id} END` : sql`'invalidated:' || ${ga4RefreshWork.id}`,
           status: sql`CASE WHEN ${ga4RefreshWork.status} = 'completed' THEN 'completed' ELSE 'pending' END`,
           leaseToken: null, leaseExpiresAt: null, updatedAt: sql`clock_timestamp()`,
         }).where(inArray(ga4RefreshWork.campaignId, campaignIds)).returning({ campaignId: ga4RefreshWork.campaignId });
@@ -1832,10 +1836,10 @@ export class DatabaseStorage implements IStorage {
           await tx.insert(ga4RefreshWork).values({ campaignId: id, dueAt: sql`date_trunc('milliseconds', clock_timestamp())`, reportingDate, ...scope });
         }
         const changedCampaignIds = invalidated.map((work: any) => work.campaignId).filter((id: string) => !unchangedPublications.has(id)
-          && (!targetDefinitionOnly || unfinished.some((work: any) => work.campaignId === id)));
+          && (!invalidateOnlyUnfinished || unfinished.some((work: any) => work.campaignId === id)));
         if (changedCampaignIds.length) await tx.update(metricSnapshots).set({ notes: null }).where(and(
           inArray(metricSnapshots.campaignId, changedCampaignIds), eq(metricSnapshots.snapshotType, "executive_summary_daily"),
-          targetDefinitionOnly ? or(...unfinished.map((work: any) => and(eq(metricSnapshots.campaignId, work.campaignId), eq(metricSnapshots.reportingDate, work.reportingDate)))) : undefined,
+          invalidateOnlyUnfinished ? or(...unfinished.map((work: any) => and(eq(metricSnapshots.campaignId, work.campaignId), eq(metricSnapshots.reportingDate, work.reportingDate)))) : undefined,
           sql`split_part(${metricSnapshots.notes}, ':', 1) IN ('ga4_aligned_refresh_v1', 'ga4_refresh_publication_v1')`,
         ));
       }
@@ -3083,6 +3087,7 @@ export class DatabaseStorage implements IStorage {
       const mapping = source && JSON.parse(source.mappingConfig || "{}");
       if (source && (!source.isActive || source.sourceType !== "csv" || source.currency !== currency ||
           mapping.importMethod !== INSTAGRAM_SPEND_EMAIL_METHOD || mapping.timeZone !== timeZone ||
+          (mapping.ownerId && mapping.ownerId !== ownerId) ||
           mapping.metaCampaignName !== metaCampaignName || mapping.metaCampaignId !== metaCampaignId)) {
         throw new InstagramSpendEmailError(409, "The configured Instagram email source has been removed or changed.");
       }
@@ -3093,7 +3098,7 @@ export class DatabaseStorage implements IStorage {
       if (!updatedDays) return false;
       const mappingConfig = JSON.stringify({
         importMethod: INSTAGRAM_SPEND_EMAIL_METHOD, platform: "instagram", platformContext: "ga4", currency, timeZone,
-        metaCampaignName, metaCampaignId, days: merged.allDays,
+        ownerId, metaCampaignName, metaCampaignId, days: merged.allDays,
       });
       if (source) {
         await tx.update(spendSources).set({ mappingConfig }).where(and(eq(spendSources.id, sourceId), eq(spendSources.campaignId, campaignId)));
@@ -3109,7 +3114,7 @@ export class DatabaseStorage implements IStorage {
       await tx.insert(spendRecords).values(changed.map(day => ({ campaignId, spendSourceId: sourceId, date: day.date,
         spend: (day.cents / 100).toFixed(2), currency, sourceType: "csv", subCampaignUrn: metaCampaignId })));
       return true;
-    }, 0, false, true, undefined, true);
+    }, 0, false, false, undefined, false, "scheduled_spend");
     return { sourceId, updatedDays, totalSpend };
   }
 

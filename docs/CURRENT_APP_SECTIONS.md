@@ -381,12 +381,15 @@ data and outgoing report emails remain supported within their separate validatio
 The Instagram spend email importer is a separate, opt-in pilot. It accepts a signed
 Resend `email.received` webhook at `POST /api/instagram-spend/email/inbound` and fetches one daily Meta CSV attachment.
 It requires `INSTAGRAM_SPEND_RESEND_WEBHOOK_SECRET`, `INSTAGRAM_SPEND_RESEND_API_KEY` with received-email and attachment access, and one `INSTAGRAM_SPEND_EMAIL_BINDING`
-JSON object with `recipient`, `sender`, `campaignId`, `ownerId`, `metaCampaignName`,
-`currency`, and `timeZone`. Supply `metaCampaignId` when the export includes `Campaign ID`.
+JSON object with the dedicated `recipient`, authenticated `sender`, and destination `campaignId`.
+The app reads the owner, currency, and time zone from the destination campaign. It uses
+the single Meta campaign in the first valid CSV and retains that selection for future reports.
+Previously configured owner, currency, time zone, and Meta campaign values remain supported.
 The configured recipient must be dedicated to this report and listed in the recipient field.
 Resend must report an aligned DKIM pass for the configured sender.
 The source appears in GA4 Spend Sources as `Instagram (email)`. It cannot coexist with
 the Instagram API spend source for the same campaign. Removing it stops subsequent deliveries.
+Incoming reports save dated spend for the next regular publication without starting a GA4 fetch.
 
 These routes should receive platform-specific onboarding only after their
 connection entry points and Campaign Overview visibility are intentionally

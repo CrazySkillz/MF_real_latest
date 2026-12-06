@@ -24420,9 +24420,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   const loadInstagramSpendReport = async (campaign: any, source: any, selectedCampaignIds?: string[], change?: InstagramSpendAccountChange & { req: Request }) => {
     const connection = await storage.getInstagramConnection(campaign.id);
+    const needsMeta = selectedCampaignIds?.length !== 0;
     if (!connection?.spendOnly || connection.method !== 'oauth' || connection.campaignId !== campaign.id
       || connection.sourceContractVersion !== 'ga4_instagram_spend_v1' || connection.publisherPlatformFilter !== 'instagram'
-      || (!change && (!connection.accessToken || !connection.expiresAt || new Date(connection.expiresAt).getTime() <= Date.now()))) throw new Error('Reconnect Instagram spend to continue');
+      || (needsMeta && !change && (!connection.accessToken || !connection.expiresAt || new Date(connection.expiresAt).getTime() <= Date.now()))) throw new Error('Reconnect Instagram spend to continue');
     const ga4 = (await storage.getGA4Connections(campaign.id)).filter(c => c.isActive !== false && c.propertyId);
     if (ga4.length !== 1 || !ga4[0].importStartDate) throw new Error('A saved GA4 import date range is required');
     const mapping = source ? JSON.parse(source.mappingConfig || '{}') : null;
@@ -24440,8 +24441,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       replacementConnection = { ...credential, adAccountId: change.accountId, adAccountName: String(account.name || change.accountId) };
     }
     const reportAccount = replacementConnection || connection;
-    if (!reportAccount.accessToken || !reportAccount.expiresAt || new Date(reportAccount.expiresAt).getTime() <= Date.now()) throw new Error('Reconnect Instagram spend to continue');
-    const report = await new MetaGraphAPIClient(reportAccount.accessToken, 'v27.0').getInstagramSpendReport({ adAccountId: reportAccount.adAccountId,
+    if (needsMeta && (!reportAccount.accessToken || !reportAccount.expiresAt || new Date(reportAccount.expiresAt).getTime() <= Date.now())) throw new Error('Reconnect Instagram spend to continue');
+    const report = await new MetaGraphAPIClient(reportAccount.accessToken || '', 'v27.0').getInstagramSpendReport({ adAccountId: reportAccount.adAccountId,
       startDate, endDate, currency: campaign.currency, timeZone: campaign.reportingTimeZone, selectedCampaignIds });
     return { connection, report, ga4Connection: ga4[0], replacementConnection };
   };
@@ -24468,9 +24469,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       const campaign = await ensureCampaignAccess(req as any, res as any, req.params.id);
       if (!campaign) return;
-      const input = z.object({ sourceId: z.string().min(1).optional(), selectedCampaignIds: z.array(z.string().regex(/^\d+$/)).min(1).max(200), expectedSourceMappingConfig: z.string().optional(),
+      const input = z.object({ sourceId: z.string().min(1).optional(), selectedCampaignIds: z.array(z.string().regex(/^\d+$/)).max(200), expectedSourceMappingConfig: z.string().optional(),
         accountChange: instagramSpendAccountChangeSchema.optional() }).parse(req.body);
       const refreshWriteInput = getInternalGA4RefreshWriteInput(req);
+      if (!input.selectedCampaignIds.length && (!input.sourceId || !input.expectedSourceMappingConfig || input.accountChange || req.headers?.['x-import-request-id'] !== undefined)) {
+        throw new Error('Select at least one Instagram campaign unless clearing the saved spend source.');
+      }
       if (input.accountChange && (!input.sourceId || !input.expectedSourceMappingConfig || refreshWriteInput.refreshScope || req.headers?.['x-import-request-id'] !== undefined)) {
         throw new Error('Changing the Instagram ad account requires editing the saved spend source.');
       }

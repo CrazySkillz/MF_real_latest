@@ -56,6 +56,22 @@ describe.skipIf(!url)('Instagram spend atomic persistence', () => {
     expect(after.spend_records.filter((r: any) => r.spend_source_id === 'source-a').map((r: any) => r.spend)).toEqual(['12.30']);
     expect(after.campaigns).toEqual(before.campaigns);
   });
+  it('clears Instagram spend from Total Spend and keeps the source available for editing', async () => {
+    const before = await inventory();
+    const cleared = JSON.stringify({ ...JSON.parse(mapping), selectedCampaignIds: [], amount: 0 });
+    const date = '2026-12-01';
+    await storage.replaceSpendSourceWithRecords('a', 'source-a', 'ad_platforms', 'ga4', { ...source, mappingConfig: cleared },
+      [{ campaignId: 'a', date, spend: '0.00', currency: 'EUR', sourceType: 'ad_platforms' }], mapping, await guard());
+    const after = await inventory();
+    expect(after.instagram_connections).toEqual(before.instagram_connections);
+    expect(after.spend_records.filter((row: any) => row.spend_source_id !== 'source-a')).toEqual(before.spend_records.filter((row: any) => row.spend_source_id !== 'source-a'));
+    expect(await storage.getSpendSource('a', 'source-a', 'ga4')).toMatchObject({ isActive: true, mappingConfig: cleared });
+    expect(await storage.getSpendBreakdownBySource('a', date, date, 'ga4')).toEqual(expect.arrayContaining([
+      expect.objectContaining({ sourceId: 'source-a', spend: 0 }),
+      expect.objectContaining({ sourceId: 'google-ads', spend: 25 }),
+    ]));
+    expect(await storage.getSpendTotalForRange('a', date, date, 'ga4')).toMatchObject({ totalSpend: 25, currency: 'EUR' });
+  });
   it.each([false, true])('updates the connection and only its spend rows together (write fails: %s)', async failWrite => {
     const options = await guard();
     const connection = options.instagramSpend.connection!;

@@ -146,6 +146,23 @@ describe('Instagram spend desktop setup', () => {
       ]);
     } finally { await f.close(); }
   }, 15000);
+  it('updates the preview and saves an empty selection after the last campaign is unticked', async () => {
+    const f = await fixture(true, true);
+    try {
+      const campaign = f.page.getByRole('checkbox', { name: /Coffee/ });
+      const update = f.page.getByRole('button', { name: 'Update campaign' });
+      await browserExpect(campaign).toBeEnabled();
+      await campaign.uncheck();
+      await browserExpect(f.page.getByText('Selected Instagram spend:')).toContainText('€0.00');
+      await browserExpect(update).toBeEnabled();
+      expect(f.writes).toEqual([]);
+      await update.click();
+      await browserExpect.poll(() => f.writes.map(write => write.body)).toEqual([
+        { selectedCampaignIds: [], sourceId: 'source', expectedSourceMappingConfig: mapping },
+      ]);
+      await browserExpect.poll(() => f.page.evaluate(() => (window as any).saved)).toBe(true);
+    } finally { await f.close(); }
+  });
   it.each([true, false])('lists the authorized accounts and previews a different one before updating (saved account authorized: %s)', async authorizeSavedAccount => {
     const f = await fixture(true, authorizeSavedAccount, authorizeSavedAccount);
     try {

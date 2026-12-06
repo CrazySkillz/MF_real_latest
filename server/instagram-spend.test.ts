@@ -86,7 +86,7 @@ function routeFixture() {
   const storage: any = { getInstagramConnection: vi.fn(async () => connection), getGA4Connections: vi.fn(async () => [{ isActive: true, propertyId: '123', importStartDate: '2025-11-03' }]),
     getSpendSources: vi.fn(async () => []), getSpendSource: vi.fn(async () => null), replaceSpendSourceWithRecords: vi.fn(async () => ({ id: 'source-a' })), writeWithGA4RefreshOwnership: vi.fn(), disconnectInstagramSpend: vi.fn(), saveInstagramSpendConnection: vi.fn() };
   const report = { amount: 12.3, currency: 'EUR', timeZone: 'Europe/London', startDate: '2025-11-03', endDate: '2026-11-02', campaigns: [{ id: '11', name: 'Coffee', spend: 12.3 }], records: [{ date: '2026-11-01', spend: '12.30', currency: 'EUR' }] };
-  const provider = vi.fn(async () => report), recalc = vi.fn(), recompute = vi.fn();
+  const provider = vi.fn(async (_input: Parameters<MetaGraphAPIClient['getInstagramSpendReport']>[0]) => report), recalc = vi.fn(), recompute = vi.fn();
   const pending = { purpose: 'ga4_instagram_spend', campaignId: campaign.id, actorId: 'owner-a', validUntil: Date.now() + 600000, expiresAt: Date.now() + 600000, accessToken: 'secret', accounts: [{ id: '123' }] };
   const account = vi.fn(async () => ({ id: 'act_123', name: 'Coffee ads', account_status: 1, currency: 'EUR' }));
   const access = vi.fn(async () => campaign), metadata = vi.fn(() => ({}));
@@ -165,6 +165,40 @@ describe('Instagram spend lifecycle routes', () => {
     f.account.mockResolvedValue({ id: 'act_456', name: 'New ads', account_status: 1, currency: 'EUR' });
     return { ...f, input: { sourceId: source.id, expectedSourceMappingConfig: mappingConfig, accountChange: { accountId: '456', authorization: f.authorize() } } };
   }
+  it('clears only the saved source and keeps it at zero on owned financial refreshes without reading Meta', async () => {
+    const f = accountChangeFixture();
+    const { client, get } = clientFixture();
+    const edit = { sourceId: f.input.sourceId, expectedSourceMappingConfig: f.input.expectedSourceMappingConfig };
+    const clear = { ...edit, selectedCampaignIds: [] };
+    for (const body of [{ selectedCampaignIds: [] }, { sourceId: edit.sourceId, selectedCampaignIds: [] },
+      { ...f.input, selectedCampaignIds: [] }, { ...clear, expectedSourceMappingConfig: '{}' }]) {
+      expect((await f.invoke('/process', body)).code).toBe(409);
+    }
+    expect(f.storage.replaceSpendSourceWithRecords).not.toHaveBeenCalled();
+    expect(f.provider).not.toHaveBeenCalled();
+    f.provider.mockImplementation(client.getInstagramSpendReport.bind(client));
+    const response = await f.invoke('/process', clear);
+    expect(response.data).toMatchObject({ success: true, sourceId: edit.sourceId, totalSpend: 0 });
+    const args = f.storage.replaceSpendSourceWithRecords.mock.calls[0];
+    expect(args.slice(0, 4)).toEqual(['campaign-a', edit.sourceId, 'ad_platforms', 'ga4']);
+    const clearedMapping = args[4].mappingConfig;
+    expect(JSON.parse(clearedMapping)).toMatchObject({ selectedCampaignIds: [], selectedCampaigns: [], amount: 0, connectionId: 'connection-a', adAccountId: '123' });
+    expect(args[5]).toHaveLength(365);
+    expect(args[5].every((row: any) => row.spend === '0.00' && row.currency === 'EUR')).toBe(true);
+    expect(args[6]).toBe(edit.expectedSourceMappingConfig);
+    expect(args[7].instagramSpend.replacementConnection).toBeUndefined();
+    expect(f.recalc).toHaveBeenCalledWith('campaign-a');
+    expect(f.recompute).toHaveBeenCalledWith('campaign-a');
+
+    const refreshScope = { campaignId: 'campaign-a', work: { id: 'work', leaseToken: 'private' } };
+    f.metadata.mockReturnValue({ refreshScope });
+    expect((await f.invoke('/process', clear)).code).toBe(409);
+    f.storage.getSpendSource.mockResolvedValue({ id: edit.sourceId, sourceType: 'ad_platforms', mappingConfig: clearedMapping });
+    expect((await f.invoke('/process', { ...clear, expectedSourceMappingConfig: clearedMapping })).data).toMatchObject({ success: true, totalSpend: 0 });
+    expect(f.storage.replaceSpendSourceWithRecords.mock.calls[1][7].refreshScope).toBe(refreshScope);
+    expect(f.recompute).toHaveBeenCalledTimes(1);
+    expect(get).not.toHaveBeenCalled();
+  });
   it('previews the replacement account without writing and saves it with the original source ID and new spend', async () => {
     const f = accountChangeFixture();
     expect((await f.invoke('/preview', f.input)).code).toBe(200);

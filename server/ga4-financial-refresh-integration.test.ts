@@ -32,13 +32,13 @@ describe("owned financial scheduler integration", () => {
   });
   const run = (extra: any = {}) => runDailyAutoRefreshOnce("manual", { campaignId: campaign.id, financialSourcesOnly: true, deferDownstream: true, refreshScope: scope, ...extra });
 
-  it('refreshes only the saved Instagram selection on the existing owned financial pipeline', async () => {
-    const mappingConfig = JSON.stringify({ platform: 'instagram', selectedCampaignIds: ['11'], publisherPlatform: 'instagram' });
+  it.each([{ selectedCampaignIds: ['11'] }, { selectedCampaignIds: [] }])('refreshes only the saved Instagram selection $selectedCampaignIds on the existing owned financial pipeline', async ({ selectedCampaignIds }) => {
+    const mappingConfig = JSON.stringify({ platform: 'instagram', selectedCampaignIds, publisherPlatform: 'instagram' });
     vi.mocked(storage.getSpendSources).mockResolvedValue([{ id: 'ig-source', campaignId: campaign.id, sourceType: 'ad_platforms', platformContext: 'ga4', mappingConfig, isActive: true }] as any);
     const fetch = vi.fn(async (_url, options) => {
-      expect(JSON.parse(options.body)).toEqual({ sourceId: 'ig-source', selectedCampaignIds: ['11'], expectedSourceMappingConfig: mappingConfig });
+      expect(JSON.parse(options.body)).toEqual({ sourceId: 'ig-source', selectedCampaignIds, expectedSourceMappingConfig: mappingConfig });
       expect(JSON.parse(options.headers['x-internal-ga4-refresh-scope'])).toEqual(scope);
-      return new Response(JSON.stringify({ success: true, totalSpend: 12.3 }), { status: 200 });
+      return new Response(JSON.stringify({ success: true, totalSpend: selectedCampaignIds.length ? 12.3 : 0 }), { status: 200 });
     }); vi.stubGlobal('fetch', fetch);
     const result = await run(); expect(result).toMatchObject({ providerJobsAttempted: 1, providerJobsSucceeded: 1, campaignErrors: 0 });
     expect(fetch).toHaveBeenCalledTimes(1); expect(fetch.mock.calls[0][0]).toContain('/ga4/instagram-spend/process');

@@ -7919,7 +7919,7 @@ export default function GA4Metrics() {
                               <span className="font-medium tabular-nums text-foreground">
                                 {s.publicationPending ? "Updating" : s.latestSpend != null || s.spend != null ? formatMoney(latestSpend) : "Unavailable"}
                               </span>
-                              {ga4ConnectionUsable && currentSource && s.sourceType !== "manual" && (
+                              {ga4ConnectionUsable && currentSource && s.sourceType !== "manual" && cfg?.importMethod !== "instagram_email" && (
                                 <button
                                   onClick={() => {
                                     setShowSpendSourcesDialog(false);

@@ -28,7 +28,7 @@ import { buildGoogleAdsOAuthAuthorization, resolveGoogleAdsOAuthAuthorization } 
 import { buildGA4GoogleAdsSpendMaterialization } from './ga4-google-ads-spend';
 import multer from "multer";
 import { aggregateCsvRevenueRows, aggregateCsvSpendRows, findInvalidGa4CsvRevenueAmountRows, findInvalidGa4CsvRevenueDateRows, isSupportedGa4CsvRevenueAmount, isSupportedGa4CsvRevenueDate, GA4_CSV_MAX_REVENUE_TOTAL, normalizeFinancialSourceDateKey, parseCsvText } from "./utils/csv";
-import { INSTAGRAM_SPEND_EMAIL_PATH, InstagramSpendEmailError, instagramSpendEmailBinding, readInstagramSpendEmailCsv } from "./utils/instagram-spend-email";
+import { INSTAGRAM_SPEND_EMAIL_PATH, INSTAGRAM_SPEND_EMAIL_SOURCE_PREFIX, InstagramSpendEmailError, instagramSpendEmailBinding, instagramSpendEmailRouting, readInstagramSpendEmailReport } from "./utils/instagram-spend-email";
 import { readResendSpendEmail, verifyResendSpendWebhook } from "./services/resend-spend-email";
 import { inspectGa4CsvRevenueDamage } from "./utils/csv-revenue-damage-inventory";
 import { findHubspotConnectionSourceMappingMismatches, inspectGa4HubspotRevenueDamage } from "./utils/hubspot-revenue-damage-inventory";
@@ -33351,18 +33351,40 @@ export async function registerRoutes(app: Express): Promise<Server> {
     if (!verifyResendSpendWebhook(req.body, req.get("svix-id"), req.get("svix-timestamp"), req.get("svix-signature"), INSTAGRAM_SPEND_RESEND_WEBHOOK_SECRET)) {
       return res.sendStatus(401);
     }
-    let binding;
-    try { binding = instagramSpendEmailBinding.parse(JSON.parse(INSTAGRAM_SPEND_EMAIL_BINDING || "")); }
+    let routing;
+    try { routing = instagramSpendEmailRouting.parse(JSON.parse(INSTAGRAM_SPEND_EMAIL_BINDING || "")); }
     catch { return res.status(503).json({ error: "Instagram spend email import is not configured." }); }
 
     try {
-      const email = await readResendSpendEmail(req.body, binding, INSTAGRAM_SPEND_RESEND_API_KEY);
+      const email = await readResendSpendEmail(req.body, routing, INSTAGRAM_SPEND_RESEND_API_KEY);
       if (!email) return res.json({ ignored: true });
-      const report = readInstagramSpendEmailCsv(email.csv, binding, email.reportedAt);
-      const saved = await storage.importInstagramSpendEmail(binding, report);
+      const { campaignId } = routing;
+      const campaign = await storage.getCampaign(campaignId);
+      if (!campaign?.ownerId || campaign.status !== "active") {
+        return res.status(409).json({ error: "The configured campaign is unavailable." });
+      }
+      const source = await storage.getSpendSource(campaignId, `${INSTAGRAM_SPEND_EMAIL_SOURCE_PREFIX}${campaignId}`, "ga4");
+      const selection = z.object({ ownerId: z.string().min(1).optional(), metaCampaignName: z.string().min(1), metaCampaignId: z.string().regex(/^\d+$/).optional() });
+      const previous = source ? selection.parse(JSON.parse(source.mappingConfig || "")) : undefined;
+      const scope = {
+        ...routing, ...previous,
+        ownerId: routing.ownerId ?? previous?.ownerId ?? campaign.ownerId,
+        currency: routing.currency ?? campaign.currency,
+        timeZone: routing.timeZone ?? campaign.reportingTimeZone,
+      };
+      if (previous && ((routing.metaCampaignName && previous.metaCampaignName !== routing.metaCampaignName) ||
+          (routing.metaCampaignId && previous.metaCampaignId !== routing.metaCampaignId))) {
+        return res.status(409).json({ error: "The saved Meta campaign differs from the configured selection." });
+      }
+      const { days, ...campaignSelection } = readInstagramSpendEmailReport(email.csv, scope, email.reportedAt);
+      const binding = instagramSpendEmailBinding.parse({ ...scope, ...campaignSelection });
+      const saved = await storage.importInstagramSpendEmail(binding, days);
       res.json({ success: true, ...saved, currency: binding.currency });
     } catch (error: any) {
       if (error instanceof InstagramSpendEmailError) return res.status(error.status).json({ error: error.message });
+      if (error?.message === "GA4_REFRESH_PUBLICATION_BUSY") {
+        return res.status(503).json({ error: "Campaign publication is already in progress. Retry this delivery later." });
+      }
       if (error instanceof SyntaxError || error instanceof z.ZodError ||
           ["CSV_MALFORMED", "CSV_TOO_LARGE", "ERR_ENCODING_INVALID_ENCODED_DATA"].includes(error?.code)) {
         return res.status(422).json({ error: "The email or CSV format is invalid." });

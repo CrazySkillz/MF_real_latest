@@ -53,7 +53,7 @@ async function readResponse(url: string, limit: number, signal: AbortSignal, hea
   return Buffer.concat(chunks, length);
 }
 
-export async function readResendSpendEmail(body: Buffer, binding: InstagramSpendEmailBinding, apiKey: string) {
+export async function readResendSpendEmail(body: Buffer, binding: Pick<InstagramSpendEmailBinding, "recipient" | "sender">, apiKey: string) {
   const event = eventEnvelope.parse(JSON.parse(body.toString("utf8")));
   if (event.type !== "email.received") return null;
   const { email_id: emailId, to } = receivedEvent.parse(event.data);

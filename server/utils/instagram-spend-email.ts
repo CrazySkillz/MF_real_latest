@@ -19,6 +19,10 @@ export const instagramSpendEmailBinding = z.object({
   }),
 }).strict();
 export type InstagramSpendEmailBinding = z.infer<typeof instagramSpendEmailBinding>;
+export const instagramSpendEmailRouting = instagramSpendEmailBinding.partial({
+  ownerId: true, currency: true, timeZone: true, metaCampaignName: true,
+});
+export type InstagramSpendEmailRouting = z.infer<typeof instagramSpendEmailRouting>;
 
 export const instagramSpendEmailDay = z.object({
   date: z.string().refine(value => normalizeFinancialSourceDateKey(value) === value),
@@ -31,7 +35,11 @@ export class InstagramSpendEmailError extends Error {
   constructor(public readonly status: number, message: string) { super(message); }
 }
 
-export function readInstagramSpendEmailCsv(csv: Buffer, binding: InstagramSpendEmailBinding, reportedAt: number): InstagramSpendEmailDay[] {
+export function readInstagramSpendEmailReport(
+  csv: Buffer,
+  binding: Omit<InstagramSpendEmailBinding, "metaCampaignName"> & { metaCampaignName?: string },
+  reportedAt: number,
+): { metaCampaignName: string; metaCampaignId?: string; days: InstagramSpendEmailDay[] } {
   const { headers, rows } = parseCsvText(new TextDecoder("utf-8", { fatal: true }).decode(csv), 5_000, { strict: true });
   const spendColumn = `Amount spent (${binding.currency})`;
   const required = ["Campaign name", "Platform", "Day", spendColumn];
@@ -39,10 +47,25 @@ export function readInstagramSpendEmailCsv(csv: Buffer, binding: InstagramSpendE
   if (!required.every(column => headers.includes(column))) {
     throw new InstagramSpendEmailError(422, `CSV must contain ${required.join(", ")}.`);
   }
+  let { metaCampaignName, metaCampaignId } = binding;
+  if (!metaCampaignName) {
+    const campaigns = new Set(rows.filter(row => row.Platform?.toLowerCase() === "instagram" &&
+        (!metaCampaignId || row["Campaign ID"] === metaCampaignId))
+      .map(row => JSON.stringify([row["Campaign name"], row["Campaign ID"] || undefined])));
+    if (campaigns.size !== 1) {
+      throw new InstagramSpendEmailError(422, "The first report must contain daily Instagram rows for exactly one Meta campaign.");
+    }
+    const [name, id] = z.tuple([z.string(), z.string().nullable()]).parse(JSON.parse(Array.from(campaigns)[0]));
+    if (!name.trim() || (id && !/^\d+$/.test(id))) {
+      throw new InstagramSpendEmailError(422, "The report is missing a valid Meta campaign name or ID.");
+    }
+    metaCampaignName = name;
+    metaCampaignId = id ?? metaCampaignId;
+  }
   const lastCompleteDate = getLatestGA4ReportingDate(binding.timeZone, new Date(reportedAt));
   const days = new Map<string, InstagramSpendEmailDay>();
   for (const row of rows) {
-    const matchesCampaign = binding.metaCampaignId ? row["Campaign ID"] === binding.metaCampaignId : row["Campaign name"] === binding.metaCampaignName;
+    const matchesCampaign = metaCampaignId ? row["Campaign ID"] === metaCampaignId : row["Campaign name"] === metaCampaignName;
     if (!matchesCampaign) continue;
     if (!row.Platform) throw new InstagramSpendEmailError(422, "The selected campaign has rows without a platform.");
     if (row.Platform.toLowerCase() !== "instagram") continue;
@@ -60,7 +83,11 @@ export function readInstagramSpendEmailCsv(csv: Buffer, binding: InstagramSpendE
     days.set(day, instagramSpendEmailDay.parse({ date: day, cents, reportedAt }));
   }
   if (!days.size) throw new InstagramSpendEmailError(422, "No daily Instagram spend rows matched the configured Meta campaign.");
-  return Array.from(days.values());
+  return { metaCampaignName, metaCampaignId, days: Array.from(days.values()) };
+}
+
+export function readInstagramSpendEmailCsv(csv: Buffer, binding: InstagramSpendEmailBinding, reportedAt: number): InstagramSpendEmailDay[] {
+  return readInstagramSpendEmailReport(csv, binding, reportedAt).days;
 }
 
 export function mergeInstagramSpendEmailDays(saved: InstagramSpendEmailDay[], incoming: InstagramSpendEmailDay[]) {

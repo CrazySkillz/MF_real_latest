@@ -1,7 +1,7 @@
 import { getGoogleSheetsServiceAccountConfig, isGoogleSheetsClientServiceAccountSetupEnabled, provisionGoogleSheetsClientServiceAccount, getGoogleSheetsClientServiceAccountAccessToken } from "./utils/google-sheets-service-account";
 import { retryWithBackoff } from "./utils/retry";
 import type { Express, Request } from "express";
-import { urlencoded } from "express";
+import { raw, urlencoded } from "express";
 import { createServer, type Server } from "http";
 import { clerkClient, getAuth } from "@clerk/express";
 import { registerLiveBilling } from "./live-billing";
@@ -28,6 +28,8 @@ import { buildGoogleAdsOAuthAuthorization, resolveGoogleAdsOAuthAuthorization } 
 import { buildGA4GoogleAdsSpendMaterialization } from './ga4-google-ads-spend';
 import multer from "multer";
 import { aggregateCsvRevenueRows, aggregateCsvSpendRows, findInvalidGa4CsvRevenueAmountRows, findInvalidGa4CsvRevenueDateRows, isSupportedGa4CsvRevenueAmount, isSupportedGa4CsvRevenueDate, GA4_CSV_MAX_REVENUE_TOTAL, normalizeFinancialSourceDateKey, parseCsvText } from "./utils/csv";
+import { INSTAGRAM_SPEND_EMAIL_PATH, InstagramSpendEmailError, instagramSpendEmailBinding, readInstagramSpendEmailCsv } from "./utils/instagram-spend-email";
+import { readResendSpendEmail, verifyResendSpendWebhook } from "./services/resend-spend-email";
 import { inspectGa4CsvRevenueDamage } from "./utils/csv-revenue-damage-inventory";
 import { findHubspotConnectionSourceMappingMismatches, inspectGa4HubspotRevenueDamage } from "./utils/hubspot-revenue-damage-inventory";
 import { selectRevenueRecordTotal } from "./utils/revenue-record-total";
@@ -33338,9 +33340,40 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // Dedicated opt-in path for signed Meta Ads Reporting CSV deliveries.
+  app.post(INSTAGRAM_SPEND_EMAIL_PATH, importRateLimiter, (req, res, next) => {
+    if (!process.env.INSTAGRAM_SPEND_EMAIL_BINDING) return res.sendStatus(404);
+    if (!req.is("application/json")) return res.sendStatus(415);
+    next();
+  }, raw({ type: "application/json", limit: "64kb", inflate: false }), async (req, res) => {
+    const { INSTAGRAM_SPEND_EMAIL_BINDING, INSTAGRAM_SPEND_RESEND_WEBHOOK_SECRET, INSTAGRAM_SPEND_RESEND_API_KEY } = process.env;
+    if (!INSTAGRAM_SPEND_RESEND_WEBHOOK_SECRET || !INSTAGRAM_SPEND_RESEND_API_KEY) return res.sendStatus(503);
+    if (!verifyResendSpendWebhook(req.body, req.get("svix-id"), req.get("svix-timestamp"), req.get("svix-signature"), INSTAGRAM_SPEND_RESEND_WEBHOOK_SECRET)) {
+      return res.sendStatus(401);
+    }
+    let binding;
+    try { binding = instagramSpendEmailBinding.parse(JSON.parse(INSTAGRAM_SPEND_EMAIL_BINDING || "")); }
+    catch { return res.status(503).json({ error: "Instagram spend email import is not configured." }); }
+
+    try {
+      const email = await readResendSpendEmail(req.body, binding, INSTAGRAM_SPEND_RESEND_API_KEY);
+      if (!email) return res.json({ ignored: true });
+      const report = readInstagramSpendEmailCsv(email.csv, binding, email.reportedAt);
+      const saved = await storage.importInstagramSpendEmail(binding, report);
+      res.json({ success: true, ...saved, currency: binding.currency });
+    } catch (error: any) {
+      if (error instanceof InstagramSpendEmailError) return res.status(error.status).json({ error: error.message });
+      if (error instanceof SyntaxError || error instanceof z.ZodError ||
+          ["CSV_MALFORMED", "CSV_TOO_LARGE", "ERR_ENCODING_INVALID_ENCODED_DATA"].includes(error?.code)) {
+        return res.status(422).json({ error: "The email or CSV format is invalid." });
+      }
+      console.error("[Instagram Spend Email] Import failed", { name: error?.name, code: error?.code });
+      res.status(500).json({ error: "Instagram email spend could not be saved." });
+    }
+  });
+
   /**
-   * SendGrid Inbound Parse Webhook
-   * Receives forwarded emails with supported report attachments
+   * SendGrid Inbound Parse Webhook for Custom Integration reports
    * Email format: {campaign-slug}@import.mforensics.com
    */
   app.post("/api/sendgrid/inbound", importRateLimiter, verifySendGridInbound, upload.any(), async (req, res) => {

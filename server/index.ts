@@ -23,6 +23,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { liveBillingMode } from "@shared/billing-plans";
 import { BILLING_WEBHOOK_PATH } from "./live-billing";
+import { INSTAGRAM_SPEND_EMAIL_PATH } from "./utils/instagram-spend-email";
 
 assertProductionTokenEncryptionConfigured();
 const app = express();
@@ -92,10 +93,9 @@ if (clerkAppOrigin && (clerkAppOrigin.protocol !== "https:" || clerkAppOrigin.us
 }
 app.use(clerkMiddleware(clerkAppOrigin ? { authorizedParties: [clerkAppOrigin.origin] } : undefined));
 
-// Conditionally apply body parsing - skip for webhook routes that use multer
+// Conditionally apply body parsing. Inbound webhook routes use their own parsers.
 app.use((req, res, next) => {
-  // Skip body parsing for Mailgun/SendGrid inbound webhooks (they use multer for multipart/form-data)
-  if (req.path === '/api/mailgun/inbound' || req.path === '/api/sendgrid/inbound') {
+  if (req.path === '/api/mailgun/inbound' || req.path === '/api/sendgrid/inbound' || req.path === INSTAGRAM_SPEND_EMAIL_PATH) {
     return next();
   }
   if (liveBillingMode() === "active" && req.path === BILLING_WEBHOOK_PATH) return next();

@@ -13,8 +13,8 @@ const start=source.indexOf('// Conditionally apply body parsing');
 const end=source.indexOf('// API routes middleware',start);
 if(start<0||end<start)throw Error('Startup parser fragment missing');
 const app=express();
-new Function('app','express','liveBillingMode','BILLING_WEBHOOK_PATH',source.slice(start,end))(
- app,express,()=>spec.billingMode||'off','/api/billing/stripe/webhook');
+new Function('app','express','liveBillingMode','BILLING_WEBHOOK_PATH','INSTAGRAM_SPEND_EMAIL_PATH',source.slice(start,end))(
+ app,express,()=>spec.billingMode||'off','/api/billing/stripe/webhook','/api/instagram-spend/email/inbound');
 if(spec.upload){
  const routes=fs.readFileSync('server/routes-oauth.ts','utf8');
  const custom=spec.upload==='custom';

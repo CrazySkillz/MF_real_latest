@@ -373,10 +373,20 @@ list do not currently expose them:
 | TikTok Ads | `/campaigns/:id/tiktok-analytics` | Overview, KPIs, Benchmarks, Ad Comparison, Insights, Reports |
 | Custom Integration | `/campaigns/:id/custom-integration-analytics` | Overview, Summary, KPIs, Benchmarks, Insights, Reports |
 
-Automatic email imports are excluded from this release. Forwarding setup and
+Custom Integration automatic email imports are excluded from this release. Forwarding setup and
 instructions are hidden, and the three receiving routes plus the dedicated email
 setup route return 404. Manual report uploads, file webhooks, existing imported
 data and outgoing report emails remain supported within their separate validation scope.
+
+The Instagram spend email importer is a separate, opt-in pilot. It accepts a signed
+Resend `email.received` webhook at `POST /api/instagram-spend/email/inbound` and fetches one daily Meta CSV attachment.
+It requires `INSTAGRAM_SPEND_RESEND_WEBHOOK_SECRET`, `INSTAGRAM_SPEND_RESEND_API_KEY` with received-email and attachment access, and one `INSTAGRAM_SPEND_EMAIL_BINDING`
+JSON object with `recipient`, `sender`, `campaignId`, `ownerId`, `metaCampaignName`,
+`currency`, and `timeZone`. Supply `metaCampaignId` when the export includes `Campaign ID`.
+The configured recipient must be dedicated to this report and listed in the recipient field.
+Resend must report an aligned DKIM pass for the configured sender.
+The source appears in GA4 Spend Sources as `Instagram (email)`. It cannot coexist with
+the Instagram API spend source for the same campaign. Removing it stops subsequent deliveries.
 
 These routes should receive platform-specific onboarding only after their
 connection entry points and Campaign Overview visibility are intentionally

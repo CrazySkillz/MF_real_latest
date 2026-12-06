@@ -7,7 +7,7 @@ import { getFinancialImportRequestId, completeFinancialImportRequest } from '@/l
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@/components/ui/alert-dialog';
 
 type Preview = { campaigns: Array<{ id: string; name: string; spend: number }>; currency: string; timeZone: string; startDate: string; endDate: string };
-type AccountChange = { accountId: string; authorization: string };
+type AccountChange = { accountId: string; authorization: unknown };
 export function InstagramSpendSetup({ campaignId, sourceId, onSaved }: { campaignId: string; sourceId?: string; onSaved: () => void }) {
   const [status, setStatus] = useState<any>(null);
   const [loadedPreview, setPreview] = useState<(Preview & { accountChange?: AccountChange }) | null>(null);

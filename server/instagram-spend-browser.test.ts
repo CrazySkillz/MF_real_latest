@@ -1,6 +1,7 @@
 import { build } from 'esbuild';
 import { chromium, expect as browserExpect, type Browser } from '@playwright/test';
 import { beforeAll, afterAll, describe, it, expect } from 'vitest';
+import { encryptString } from './utils/tokenVault';
 
 describe('Instagram spend desktop setup', () => {
   let bundle: string, browser: Browser;
@@ -11,6 +12,7 @@ describe('Instagram spend desktop setup', () => {
   }, 60000);
   afterAll(async () => { await browser?.close(); });
   const mapping = JSON.stringify({ platform: 'instagram', adAccountId: '123', selectedCampaignIds: ['11'] });
+  const authorization = encryptString('fixture-authorization');
   async function fixture(edit = false, connected = false, authorizeSavedAccount = true) {
     const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, serviceWorkers: 'block' }), page = await context.newPage();
     const writes: any[] = [], previews: any[] = [], errors: string[] = []; let failPreview = false, invalidPreview = false, reconnected = false;
@@ -28,7 +30,7 @@ describe('Instagram spend desktop setup', () => {
       if (url.pathname === '/oauth-result') {
         const accounts = [{ id: '456', name: 'Different ads' }];
         if (authorizeSavedAccount) accounts.push({ id: '123', name: 'Coffee ads' });
-        const message = { type: 'instagram_spend_auth_success', campaignId: 'fixture', authorization: 'fixture-authorization', accounts };
+        const message = { type: 'instagram_spend_auth_success', campaignId: 'fixture', authorization, accounts };
         return route.fulfill({ contentType: 'text/html', body: `<script>window.opener.postMessage(${JSON.stringify(message)}, location.origin)</script>` });
       }
       if (url.pathname.endsWith('/instagram-spend') && request.method() === 'GET') return reply({ connected, accountName: 'Coffee ads', source: edit ? { id: 'source', mappingConfig: mapping } : null });
@@ -89,7 +91,7 @@ describe('Instagram spend desktop setup', () => {
       await f.page.getByRole('checkbox').check();
       await update.click();
       await browserExpect.poll(() => f.writes.map(write => write.body)).toEqual([
-        { accountId: '123', authorization: 'fixture-authorization' },
+        { accountId: '123', authorization },
         { selectedCampaignIds: ['33'], sourceId: 'source', expectedSourceMappingConfig: mapping },
       ]);
     } finally { await f.close(); }
@@ -105,7 +107,7 @@ describe('Instagram spend desktop setup', () => {
       await f.page.getByRole('button', { name: 'Use this account' }).click();
       await browserExpect(f.page.getByText('Different account campaign', { exact: true })).toBeVisible();
       await browserExpect(f.page.getByText('Coffee', { exact: true })).toHaveCount(0);
-      const accountChange = { accountId: '456', authorization: 'fixture-authorization' };
+      const accountChange = { accountId: '456', authorization };
       const sourceVersion = { sourceId: 'source', expectedSourceMappingConfig: mapping };
       expect(f.previews).toEqual([{ ...sourceVersion, accountChange }]);
       expect(f.writes).toEqual([]);

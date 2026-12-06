@@ -1,6 +1,6 @@
 import { getGoogleSheetsServiceAccountConfig, isGoogleSheetsClientServiceAccountSetupEnabled, provisionGoogleSheetsClientServiceAccount, getGoogleSheetsClientServiceAccountAccessToken } from "./utils/google-sheets-service-account";
 import { retryWithBackoff } from "./utils/retry";
-import type { Express } from "express";
+import type { Express, Request } from "express";
 import { urlencoded } from "express";
 import { createServer, type Server } from "http";
 import { clerkClient, getAuth } from "@clerk/express";
@@ -24373,7 +24373,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch { res.status(503).json({ error: 'Instagram connection status is unavailable. Try again.' }); }
   });
 
-  const instagramSpendAccountChangeSchema = z.object({ accountId: z.string().regex(/^\d+$/), authorization: z.string().min(1) });
+  const instagramSpendAccountChangeSchema = z.object({
+    accountId: z.string().regex(/^\d+$/),
+    authorization: z.object({ v: z.literal(1), iv: z.string().min(1), tag: z.string().min(1), data: z.string().min(1) }),
+  });
   type InstagramSpendAccountChange = z.infer<typeof instagramSpendAccountChangeSchema>;
   const getInstagramSpendCredential = (req: Request, campaignId: string, { accountId, authorization }: InstagramSpendAccountChange) => {
     let pending: any;

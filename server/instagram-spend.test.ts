@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { z } from 'zod';
 import { assertGA4InsightsFinancialCurrencyScope } from '../shared/ga4-insights';
+import { decryptString, encryptString } from './utils/tokenVault';
 
 const input = { adAccountId: '123', startDate: '2026-11-01', endDate: '2026-11-02', currency: 'EUR', timeZone: 'Europe/London', selectedCampaignIds: ['11'] };
 const fact = (extra: any = {}) => ({ campaign_id: '11', campaign_name: 'Coffee', account_currency: 'EUR', publisher_platform: 'instagram', date_start: '2026-11-01', date_stop: '2026-11-01', spend: '12.30', ...extra });
@@ -93,28 +94,29 @@ function routeFixture() {
   const deps: any = { app, storage, z, ensureCampaignAccess: access, importRateLimiter: null, oauthRateLimiter: null, requireCampaignAccessParamId: null,
     getInternalGA4RefreshWriteInput: metadata, getReportingDateWindow: () => ({ endDate: '2026-11-02' }), getActorId: () => 'owner-a',
     prepareGa4FinancialImport: vi.fn(async () => false), replayGa4FinancialImport: vi.fn(async () => false), recalcCampaignSpend: recalc, recomputeGA4SpendBeforeResponse: recompute,
-    decryptString: () => JSON.stringify(pending), require: () => ({ MetaGraphAPIClient: class { getInstagramSpendReport = provider; getInstagramSpendAccount = account; } }) };
+    decryptString, require: () => ({ MetaGraphAPIClient: class { getInstagramSpendReport = provider; getInstagramSpendAccount = account; } }) };
   new Function(...Object.keys(deps), ts.transpileModule(section, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText)(...Object.values(deps));
   async function invoke(path = '/process', body: any = { selectedCampaignIds: ['11'] }, method = 'post') {
     const res: any = { code: 200, status: vi.fn(function(this: any, code) { this.code = code; return this; }), json: vi.fn(function(this: any, data) { this.data = data; return this; }) };
     await handlers[`${method} /api/campaigns/:id/ga4/instagram-spend${path}`]({ params: { id: campaign.id }, body, headers: {} }, res); return res;
   }
-  return { handlers, storage, provider, recalc, recompute, access, metadata, campaign, connection, report, invoke, pending, account };
+  const authorize = () => encryptString(JSON.stringify(pending));
+  return { handlers, storage, provider, recalc, recompute, access, metadata, campaign, connection, report, invoke, pending, account, authorize };
 }
 describe('Instagram spend lifecycle routes', () => {
   it('saves only the authorized account after checking provider account status and currency', async () => {
-    const f = routeFixture(); expect((await f.invoke('/account', { accountId: '123', authorization: 'encrypted' })).code).toBe(200);
+    const f = routeFixture(); expect((await f.invoke('/account', { accountId: '123', authorization: f.authorize() })).code).toBe(200);
     expect(f.storage.saveInstagramSpendConnection).toHaveBeenCalledWith('campaign-a', expect.objectContaining({ method: 'oauth', spendOnly: true, adAccountId: '123', accessToken: 'secret' }), 'connection-a');
     expect(f.provider).not.toHaveBeenCalled(); expect(f.recalc).not.toHaveBeenCalled();
   });
   it.each(['actorId', 'campaignId', 'purpose', 'validUntil', 'expiresAt', 'accounts'])('rejects invalid authorization %s without provider access or writes', async key => {
     const f = routeFixture(); (f.pending as any)[key] = key === 'accounts' ? [] : ['validUntil', 'expiresAt'].includes(key) ? 0 : 'different';
-    expect((await f.invoke('/account', { accountId: '123', authorization: 'encrypted' })).code).toBe(400);
+    expect((await f.invoke('/account', { accountId: '123', authorization: f.authorize() })).code).toBe(400);
     expect(f.account).not.toHaveBeenCalled(); expect(f.storage.saveInstagramSpendConnection).not.toHaveBeenCalled();
   });
   it('rejects mismatched provider account currency before persisting a connection', async () => {
     const f = routeFixture(); f.account.mockResolvedValue({ id: 'act_123', name: 'Ads', account_status: 1, currency: 'USD' });
-    expect((await f.invoke('/account', { accountId: '123', authorization: 'encrypted' })).code).toBe(400); expect(f.storage.saveInstagramSpendConnection).not.toHaveBeenCalled();
+    expect((await f.invoke('/account', { accountId: '123', authorization: f.authorize() })).code).toBe(400); expect(f.storage.saveInstagramSpendConnection).not.toHaveBeenCalled();
   });
   it('materializes provider-derived dated money and ignores client supplied amount', async () => {
     const f = routeFixture(); const response = await f.invoke('/process', { selectedCampaignIds: ['11'], amount: 9999 });
@@ -161,7 +163,7 @@ describe('Instagram spend lifecycle routes', () => {
     f.pending.accounts = [{ id: '456' }];
     f.pending.accessToken = 'new-token';
     f.account.mockResolvedValue({ id: 'act_456', name: 'New ads', account_status: 1, currency: 'EUR' });
-    return { ...f, input: { sourceId: source.id, expectedSourceMappingConfig: mappingConfig, accountChange: { accountId: '456', authorization: 'encrypted' } } };
+    return { ...f, input: { sourceId: source.id, expectedSourceMappingConfig: mappingConfig, accountChange: { accountId: '456', authorization: f.authorize() } } };
   }
   it('previews the replacement account without writing and saves it with the original source ID and new spend', async () => {
     const f = accountChangeFixture();
@@ -179,9 +181,13 @@ describe('Instagram spend lifecycle routes', () => {
     expect(args[7].instagramSpend).toMatchObject({ connection: { adAccountId: '123' }, replacementConnection: { adAccountId: '456', accessToken: 'new-token' } });
     expect(f.storage.saveInstagramSpendConnection).not.toHaveBeenCalled();
   });
-  it.each(['unauthorized account', 'stale version', 'different currency', 'scheduled refresh'])('rejects a replacement on %s without writing', async issue => {
+  it.each(['unauthorized account', 'invalid authorization', 'stale version', 'different currency', 'scheduled refresh'])('rejects a replacement on %s without writing', async issue => {
     const f = accountChangeFixture();
-    if (issue === 'unauthorized account') f.pending.accounts = [{ id: '123' }];
+    if (issue === 'unauthorized account') {
+      f.pending.accounts = [{ id: '123' }];
+      f.input.accountChange.authorization = f.authorize();
+    }
+    if (issue === 'invalid authorization') f.input.accountChange.authorization.data = 'invalid';
     if (issue === 'stale version') f.input.expectedSourceMappingConfig = '{}';
     if (issue === 'different currency') f.account.mockResolvedValue({ id: 'act_456', name: 'New ads', account_status: 1, currency: 'USD' });
     if (issue === 'scheduled refresh') f.metadata.mockReturnValue({ refreshScope: { campaignId: 'campaign-a' } });

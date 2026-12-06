@@ -7,9 +7,10 @@ import { getFinancialImportRequestId, completeFinancialImportRequest } from '@/l
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@/components/ui/alert-dialog';
 
 type Preview = { campaigns: Array<{ id: string; name: string; spend: number }>; currency: string; timeZone: string; startDate: string; endDate: string };
+type AccountChange = { accountId: string; authorization: unknown };
 export function InstagramSpendSetup({ campaignId, sourceId, onSaved }: { campaignId: string; sourceId?: string; onSaved: () => void }) {
   const [status, setStatus] = useState<any>(null);
-  const [preview, setPreview] = useState<Preview | null>(null);
+  const [loadedPreview, setPreview] = useState<(Preview & { accountChange?: AccountChange }) | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
   const [pending, setPending] = useState<any>(null);
   const [accountId, setAccountId] = useState('');
@@ -19,7 +20,11 @@ export function InstagramSpendSetup({ campaignId, sourceId, onSaved }: { campaig
   const popupCleanup = useRef<() => void>(() => {});
   const base = `/api/campaigns/${campaignId}/ga4/instagram-spend`;
   const isEditing = Boolean(sourceId || status?.source);
-  const authorizedAccounts = pending?.accounts.filter((account: any) => !status?.savedAccountId || account.id === status.savedAccountId) || [];
+  const authorizedAccounts = pending?.accounts || [];
+  const preview = !pending || (loadedPreview?.accountChange?.accountId === accountId && loadedPreview.accountChange.authorization === pending.authorization)
+    ? loadedPreview : null;
+  const existingId = sourceId || status?.source?.id;
+  const sourceVersion = existingId ? { sourceId: existingId, expectedSourceMappingConfig: status?.source?.mappingConfig } : {};
   async function request(url: string, body?: any, headers?: Record<string, string>, method?: string) {
     const id = generation.current;
     const response = await fetch(url, { credentials: 'include', method: method || (body === undefined ? 'GET' : 'POST'),
@@ -36,14 +41,14 @@ export function InstagramSpendSetup({ campaignId, sourceId, onSaved }: { campaig
     setStatus({ ...data, savedAccountId: mapping?.adAccountId });
     setSelected(mapping?.selectedCampaignIds || []);
   }
-  async function loadPreview() {
-    const data: Preview = await request(`${base}/preview`, {});
+  async function loadPreview(accountChange?: AccountChange) {
+    const data: Preview = await request(`${base}/preview`, accountChange ? { ...sourceVersion, accountChange } : {});
     if (!Array.isArray(data.campaigns) || !/^[A-Z]{3}$/.test(data.currency) || typeof data.timeZone !== 'string'
       || !/^\d{4}-\d{2}-\d{2}$/.test(data.startDate) || !/^\d{4}-\d{2}-\d{2}$/.test(data.endDate)
       || new Set(data.campaigns.map(c => c?.id)).size !== data.campaigns.length
       || data.campaigns.some(c => !c || typeof c.id !== 'string' || typeof c.name !== 'string' || !Number.isFinite(c.spend) || c.spend < 0)) throw new Error('Instagram campaign preview is invalid');
-    setSelected(ids => ids.filter(id => data.campaigns.some(c => c.id === id)));
-    setPreview(data);
+    setSelected(ids => accountChange ? [] : ids.filter(id => data.campaigns.some(c => c.id === id)));
+    setPreview({ ...data, accountChange });
   }
   useEffect(() => {
     generation.current++; void run(loadStatus);
@@ -67,7 +72,7 @@ export function InstagramSpendSetup({ campaignId, sourceId, onSaved }: { campaig
           if (event.origin !== window.location.origin || event.source !== popup) return;
           if (event.data?.type === 'instagram_spend_auth_success' && event.data.campaignId === campaignId && Array.isArray(event.data.accounts)) {
             setPending(event.data);
-            setAccountId(status?.savedAccountId || '');
+            setAccountId(event.data.accounts.some((account: any) => account.id === status?.savedAccountId) ? status.savedAccountId : '');
             setPreview(null);
             popupCleanup.current();
           } else if (event.data?.type === 'meta_auth_error') { setError(event.data.error || 'Instagram authorization failed'); popupCleanup.current(); }
@@ -86,24 +91,29 @@ export function InstagramSpendSetup({ campaignId, sourceId, onSaved }: { campaig
     {error && <div role="alert" className="rounded-lg border border-red-300 p-3 text-red-700">{error}</div>}
     {status?.conflict ? <p>This campaign already has a separate Instagram Connected Platform. Its connection has been preserved.</p> : pending ? authorizedAccounts.length ? <div className="space-y-3">
       <Label htmlFor="instagram-spend-account">Meta ad account</Label>
-      <Select value={accountId} onValueChange={setAccountId} disabled={busy}><SelectTrigger id="instagram-spend-account"><SelectValue placeholder="Choose ad account" /></SelectTrigger>
+      <Select value={accountId} onValueChange={value => { setAccountId(value); setPreview(null); }} disabled={busy}><SelectTrigger id="instagram-spend-account"><SelectValue placeholder="Choose ad account" /></SelectTrigger>
         <SelectContent>{authorizedAccounts.map((account: any) => <SelectItem key={account.id} value={account.id}>{account.name} · {account.id}</SelectItem>)}</SelectContent></Select>
       <Button disabled={!accountId || busy} onClick={() => void run(async () => {
+        setPreview(null);
+        if (isEditing && accountId !== status.savedAccountId) {
+          await loadPreview({ accountId, authorization: pending.authorization });
+          return;
+        }
         await request(`${base}/account`, { accountId, authorization: pending.authorization });
         setPending(null);
         await loadStatus();
         if (isEditing) await loadPreview();
       })}>Use this account</Button>
     </div> : <div className="space-y-3">
-      <p>{isEditing ? 'Authorize the current Meta ad account to update its campaigns.' : 'No eligible Meta ad accounts were authorized.'}</p>
-      <Button variant="outline" disabled={busy} onClick={connect}>Reconnect</Button>
+      <p>No eligible Meta ad accounts were authorized.</p>
+      <Button variant="outline" disabled={busy} onClick={connect}>{isEditing ? 'Reconnect/Change account' : 'Reconnect'}</Button>
     </div> : <div className="flex items-center gap-3 flex-wrap">
       {status?.connected && <span>Connected: {status.accountName}</span>}
       {status?.connected && <AlertDialog><AlertDialogTrigger asChild><Button variant="outline" disabled={busy}>Disconnect</Button></AlertDialogTrigger>
         <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Disconnect Instagram spend?</AlertDialogTitle><AlertDialogDescription>This removes this campaign’s Instagram spend source, imported spend rows and spend connection. Other sources are preserved.</AlertDialogDescription></AlertDialogHeader>
           <AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction onClick={() => void run(async () => { await request(base, undefined, undefined, 'DELETE'); onSaved(); })}>Disconnect</AlertDialogAction></AlertDialogFooter>
         </AlertDialogContent></AlertDialog>}
-      <Button variant={status?.connected ? 'outline' : 'default'} disabled={busy || !status} onClick={connect}>{isEditing ? 'Reconnect' : status?.connected ? 'Reconnect / Change account' : 'Connect Instagram'}</Button>
+      <Button variant={status?.connected ? 'outline' : 'default'} disabled={busy || !status} onClick={connect}>{isEditing ? 'Reconnect/Change account' : status?.connected ? 'Reconnect / Change account' : 'Connect Instagram'}</Button>
       {status?.connected && <Button disabled={busy} onClick={() => void run(loadPreview)}>{preview ? 'Reload campaigns' : 'Load campaigns'}</Button>}
     </div>}
     {!status && <Button variant="outline" disabled={busy} onClick={() => void run(loadStatus)}>Retry connection status</Button>}
@@ -120,12 +130,12 @@ export function InstagramSpendSetup({ campaignId, sourceId, onSaved }: { campaig
       <p>Selected Instagram spend: <strong>{money(preview.campaigns.filter(c => selected.includes(c.id)).reduce((sum, c) => sum + c.spend, 0))}</strong></p>
       <p className="text-sm text-muted-foreground">Saved selections update automatically at the campaign’s existing scheduled refreshes.</p>
       <Button disabled={busy || !selected.length || selected.some(id => !preview.campaigns.some(c => c.id === id))} onClick={() => void run(async () => {
-        const existingId = sourceId || status?.source?.id;
         const importId = !existingId ? getFinancialImportRequestId(campaignId, 'spend:instagram') : undefined;
-        const result = await request(`${base}/process`, { selectedCampaignIds: selected, ...(existingId ? { sourceId: existingId, expectedSourceMappingConfig: status.source?.mappingConfig } : {}) }, importId ? { 'x-import-request-id': importId } : undefined);
+        const accountChange = preview.accountChange;
+        const result = await request(`${base}/process`, { selectedCampaignIds: selected, ...sourceVersion, ...(accountChange ? { accountChange } : {}) }, importId ? { 'x-import-request-id': importId } : undefined);
         if (result.success !== true) throw new Error('Instagram spend save was not confirmed');
         if (importId) completeFinancialImportRequest(campaignId, 'spend:instagram', importId);
-        if (result.derivedValuesUpdated === false) { await loadStatus(); setError('Spend was saved. Reload the page to retry updating financial totals.'); return; }
+        if (result.derivedValuesUpdated === false) { setPending(null); if (accountChange) setPreview(null); await loadStatus(); setError('Spend was saved. Reload the page to retry updating financial totals.'); return; }
         onSaved();
       })}>{isEditing ? 'Update campaign' : 'Import spend'}</Button>
     </div>}

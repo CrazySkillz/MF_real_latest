@@ -13,7 +13,7 @@ describe('Instagram spend desktop setup', () => {
   const mapping = JSON.stringify({ platform: 'instagram', adAccountId: '123', selectedCampaignIds: ['11'] });
   async function fixture(edit = false, connected = false, authorizeSavedAccount = true) {
     const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, serviceWorkers: 'block' }), page = await context.newPage();
-    const writes: any[] = [], errors: string[] = []; let failPreview = false, invalidPreview = false, reconnected = false;
+    const writes: any[] = [], previews: any[] = [], errors: string[] = []; let failPreview = false, invalidPreview = false, reconnected = false;
     page.setDefaultTimeout(5000); page.on('pageerror', e => errors.push(e.message));
     await context.route('**/*', async route => {
       const request = route.request(), url = new URL(request.url());
@@ -39,7 +39,10 @@ describe('Instagram spend desktop setup', () => {
       }
       if (url.pathname.endsWith('/instagram-spend/preview')) {
         if (failPreview) return reply({ error: 'Provider unavailable; saved spend retained' }, 503);
-        const campaigns = reconnected ? [{ id: '33', name: 'New campaign', spend: 3 }]
+        const body = request.postDataJSON();
+        previews.push(body);
+        const campaigns = body.accountChange?.accountId === '456' ? [{ id: '44', name: 'Different account campaign', spend: 4 }]
+          : reconnected ? [{ id: '33', name: 'New campaign', spend: 3 }]
           : [{ id: '11', name: 'Coffee', spend: 12.3 }, { id: '22', name: 'Other', spend: 2 }];
         return reply({ campaigns: invalidPreview ? [null] : campaigns, currency: 'EUR', startDate: '2025-12-01', endDate: '2026-12-01', timeZone: 'Europe/London' });
       }
@@ -52,7 +55,7 @@ describe('Instagram spend desktop setup', () => {
       errors.push('Unexpected request: ' + url.pathname); return route.abort();
     });
     await page.goto('https://instagram-spend.fixture/');
-    return { page, writes, fail: () => { failPreview = true; }, invalid: () => { invalidPreview = true; }, close: async () => { await context.close(); expect(errors, errors.join('\n')).toEqual([]); } };
+    return { page, writes, previews, fail: () => { failPreview = true; }, invalid: () => { invalidPreview = true; }, close: async () => { await context.close(); expect(errors, errors.join('\n')).toEqual([]); } };
   }
   it('places Instagram first, opens its connection screen, and Back returns to the source list without writes', async () => {
     const f = await fixture();
@@ -76,7 +79,7 @@ describe('Instagram spend desktop setup', () => {
     try {
       await f.page.getByRole('button', { name: 'Load campaigns' }).click();
       await browserExpect(f.page.getByText('Coffee', { exact: true })).toBeVisible();
-      await f.page.getByRole('button', { name: 'Reconnect', exact: true }).click();
+      await f.page.getByRole('button', { name: 'Reconnect/Change account', exact: true }).click();
       await browserExpect(f.page.getByRole('combobox', { name: 'Meta ad account' })).toContainText('Coffee ads');
       await browserExpect(f.page.getByText('Coffee', { exact: true })).toHaveCount(0);
       await f.page.getByRole('button', { name: 'Use this account' }).click();
@@ -91,13 +94,28 @@ describe('Instagram spend desktop setup', () => {
       ]);
     } finally { await f.close(); }
   }, 15000);
-  it('requires authorization for the saved account without offering a different account in edit mode', async () => {
-    const f = await fixture(true, false, false);
+  it.each([true, false])('lists the authorized accounts and previews a different one before updating (saved account authorized: %s)', async authorizeSavedAccount => {
+    const f = await fixture(true, authorizeSavedAccount, authorizeSavedAccount);
     try {
-      await f.page.getByRole('button', { name: 'Reconnect', exact: true }).click();
-      await browserExpect(f.page.getByText('Authorize the current Meta ad account to update its campaigns.')).toBeVisible();
-      await browserExpect(f.page.getByRole('button', { name: 'Use this account' })).toHaveCount(0);
+      await f.page.getByRole('button', { name: 'Reconnect/Change account', exact: true }).click();
+      const accounts = f.page.getByRole('combobox', { name: 'Meta ad account' });
+      await accounts.click();
+      await browserExpect(f.page.getByRole('option', { name: 'Coffee ads · 123' })).toHaveCount(authorizeSavedAccount ? 1 : 0);
+      await f.page.getByRole('option', { name: 'Different ads · 456' }).click();
+      await f.page.getByRole('button', { name: 'Use this account' }).click();
+      await browserExpect(f.page.getByText('Different account campaign', { exact: true })).toBeVisible();
+      await browserExpect(f.page.getByText('Coffee', { exact: true })).toHaveCount(0);
+      const accountChange = { accountId: '456', authorization: 'fixture-authorization' };
+      const sourceVersion = { sourceId: 'source', expectedSourceMappingConfig: mapping };
+      expect(f.previews).toEqual([{ ...sourceVersion, accountChange }]);
       expect(f.writes).toEqual([]);
+      const update = f.page.getByRole('button', { name: 'Update campaign' });
+      await browserExpect(update).toBeDisabled();
+      await f.page.getByRole('checkbox').check();
+      await update.click();
+      await browserExpect.poll(() => f.writes.map(write => write.body)).toEqual([
+        { ...sourceVersion, accountChange, selectedCampaignIds: ['44'] },
+      ]);
     } finally { await f.close(); }
   }, 15000);
   it.each(['failed', 'malformed'])('shows %s preview as an error without a save or false zero', async kind => {

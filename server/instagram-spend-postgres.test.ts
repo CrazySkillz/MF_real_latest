@@ -56,6 +56,31 @@ describe.skipIf(!url)('Instagram spend atomic persistence', () => {
     expect(after.spend_records.filter((r: any) => r.spend_source_id === 'source-a').map((r: any) => r.spend)).toEqual(['12.30']);
     expect(after.campaigns).toEqual(before.campaigns);
   });
+  it.each([false, true])('updates the connection and only its spend rows together (write fails: %s)', async failWrite => {
+    const options = await guard();
+    const connection = options.instagramSpend.connection!;
+    const previousMapping = { platform: 'instagram', connectionId: connection.id, adAccountId: '123', selectedCampaignIds: ['11'] };
+    const expectedMapping = JSON.stringify(previousMapping);
+    await pool.query("UPDATE spend_sources SET mapping_config=$1 WHERE id='source-a'", [expectedMapping]);
+    const replacementConnection = { adAccountId: '456', adAccountName: 'New ads', accessToken: 'replacement-token', expiresAt: new Date('2030-01-01') };
+    const newMapping = JSON.stringify({ ...previousMapping, adAccountId: '456', selectedCampaignIds: ['22'] });
+    const before = await inventory();
+    const updating = storage.replaceSpendSourceWithRecords('a', 'source-a', 'ad_platforms', 'ga4', { ...source, mappingConfig: newMapping },
+      [{ campaignId: 'a', date: failWrite ? null : '2026-12-01', spend: '12.30', currency: 'EUR', sourceType: 'ad_platforms' }] as any,
+      expectedMapping, { instagramSpend: { ...options.instagramSpend, replacementConnection } } as any);
+    if (failWrite) {
+      await expect(updating).rejects.toThrow();
+      expect(await inventory()).toEqual(before);
+      return;
+    }
+    expect(await updating).toMatchObject({ id: 'source-a', mappingConfig: newMapping });
+    const after = await inventory();
+    expect(await storage.getInstagramConnection('a')).toMatchObject({ id: connection.id, adAccountId: '456', accessToken: 'replacement-token', spendOnly: true });
+    expect(JSON.stringify(after.instagram_connections)).not.toContain('replacement-token');
+    expect(after.instagram_connections.filter((row: any) => row.campaign_id === 'b')).toEqual(before.instagram_connections.filter((row: any) => row.campaign_id === 'b'));
+    expect(after.spend_records.filter((row: any) => row.spend_source_id !== 'source-a')).toEqual(before.spend_records.filter((row: any) => row.spend_source_id !== 'source-a'));
+    expect(after.spend_records.filter((row: any) => row.spend_source_id === 'source-a').map((row: any) => row.spend)).toEqual(['12.30']);
+  });
   it.each(['owner', 'currency', 'timezone', 'disconnect', 'reconnect', 'mapping', 'deleted', 'main-platform', 'ga4-window'])('rejects stale %s before touching saved money', async issue => {
     const options = await guard();
     if (issue === 'ga4-window') await pool.query("UPDATE ga4_connections SET import_start_date='2026-01-01' WHERE campaign_id='a'");

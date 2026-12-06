@@ -202,7 +202,12 @@ export type GA4RefreshWriteInput = {
   refreshScope?: { campaignId: string; ownerId: string; reportingDate: string; work: { id: string; leaseToken: string } };
   publicationVersion?: { campaignId: string; version: string | null };
   googleAdsRefresh?: { campaign: Record<string, any>; connection: Record<string, any>; dedicatedSpend: boolean; allowDraftPreview?: boolean; source?: Record<string, any> | null };
-  instagramSpend?: { campaign: Record<string, any>; connection: Record<string, any>; ga4Connection: Record<string, any> };
+  instagramSpend?: {
+    campaign: Record<string, any>;
+    connection: Record<string, any>;
+    ga4Connection: Record<string, any>;
+    replacementConnection?: { adAccountId: string; adAccountName: string; accessToken: string; expiresAt: Date };
+  };
 };
 
 export type GA4RefreshConnectionWriteInput = GA4RefreshWriteInput & { expectedConnection?: Record<string, any> };
@@ -2932,6 +2937,21 @@ export class DatabaseStorage implements IStorage {
         if (!existingSourceId) {
           const sources = await tx.select().from(spendSources).where(and(eq(spendSources.campaignId, campaignId), eq(spendSources.isActive, true), spendPlatformContextPredicate('ga4')));
           if (sources.some((s: any) => s.sourceType === 'ad_platforms' && (s.displayName === 'Instagram' || JSON.parse(s.mappingConfig || '{}').platform === 'instagram'))) throw new Error('Instagram spend already exists. Edit the existing source.');
+        }
+        if (expected.replacementConnection) {
+          const replacement = expected.replacementConnection;
+          const previousMapping = JSON.parse(expectedSourceMappingConfig || '{}');
+          const nextMapping = JSON.parse(source.mappingConfig || '{}');
+          if (guarded || !existingSourceId || !expectedSourceMappingConfig || previousMapping.platform !== 'instagram'
+            || previousMapping.connectionId !== current.id || previousMapping.adAccountId !== current.adAccountId
+            || nextMapping.platform !== 'instagram' || nextMapping.connectionId !== current.id || nextMapping.adAccountId !== replacement.adAccountId
+            || !replacement.accessToken || !(replacement.expiresAt.getTime() > Date.now())) {
+            throw new Error('Instagram spend inputs changed. Reopen setup and try again.');
+          }
+          await tx.update(instagramConnections).set({
+            adAccountId: replacement.adAccountId, adAccountName: replacement.adAccountName, expiresAt: replacement.expiresAt,
+            accessToken: null, refreshToken: null, encryptedTokens: buildEncryptedTokens({ accessToken: replacement.accessToken }),
+          }).where(and(eq(instagramConnections.id, current.id), eq(instagramConnections.campaignId, campaignId)));
         }
       }
       if (sourceType === "connector_derived") {

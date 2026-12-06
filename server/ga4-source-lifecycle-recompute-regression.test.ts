@@ -263,7 +263,7 @@ describe("GA4 source lifecycle recompute route guards", () => {
     expect(revenueSourcesModal).toContain('title="Remove revenue source"');
 
     const spendSourcesModal = sliceBetween(ga4Page, '>Spend Sources</DialogTitle>', '>Pipeline Proxy Sources</DialogTitle>');
-    expect(spendSourcesModal).toContain('{ga4ConnectionUsable && currentSource && s.sourceType !== "manual" && (');
+    expect(spendSourcesModal).toContain('{ga4ConnectionUsable && currentSource && s.sourceType !== "manual" && cfg?.importMethod !== "instagram_email" && (');
     expect(spendSourcesModal).toContain('setDeletingSpendSourceId(s.sourceId);');
     expect(spendSourcesModal).toContain('title="Remove spend source"');
   });

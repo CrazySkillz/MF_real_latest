@@ -16,6 +16,11 @@ const reportDate = new Date("2026-12-06T09:00:00Z");
 const header = '"Campaign name",Platform,Day,"Amount spent (EUR)"\n';
 const csv = Buffer.from(header + "Example campaign,instagram,2026-12-04,0.42\nExample campaign,instagram,2026-12-03,1.50\n");
 const pivotFile = process.env.INSTAGRAM_SPEND_EMAIL_TEST_CSV;
+const pivotCsv = pivotFile ? readFileSync(pivotFile) : Buffer.from(
+  '"Campaign name",Platform,Day,"Delivery level","Amount spent (EUR)","Reporting starts","Reporting ends"\n' +
+  'CC_test – Instagram spend,instagram,2026-12-04,campaign,0.42,2026-12-04,2026-12-04\n' +
+  'CC_test – Instagram spend,instagram,2026-12-03,campaign,1.50,2026-12-03,2026-12-03\n',
+);
 
 function parse(source = csv) {
   return importer.readInstagramSpendEmailCsv(source, binding, reportDate.getTime());
@@ -27,9 +32,8 @@ describe("Daily Instagram spend CSV", () => {
     expect(parse(data).map(({ date, cents }) => [date, cents])).toEqual([["2026-12-04", 42], ["2026-12-03", 150]]);
   });
 
-  it.runIf(Boolean(pivotFile))("reconciles the supplied pivot CSV", () => {
-    const data = readFileSync(pivotFile!);
-    const rows = importer.readInstagramSpendEmailCsv(data, { ...binding, metaCampaignName: "CC_test – Instagram spend" }, reportDate.getTime());
+  it("reconciles the daily pivot CSV", () => {
+    const rows = importer.readInstagramSpendEmailCsv(pivotCsv, { ...binding, metaCampaignName: "CC_test – Instagram spend" }, reportDate.getTime());
     expect(rows.map(({ date, cents }) => [date, cents]).sort()).toEqual([["2026-12-03", 150], ["2026-12-04", 42]]);
     expect(importer.mergeInstagramSpendEmailDays([], rows).totalCents).toBe(192);
   });
@@ -148,8 +152,8 @@ describe("Instagram Spend email webhook", () => {
     expect(result.save).toHaveBeenCalledExactlyOnceWith(binding, parse());
   });
 
-  it.runIf(Boolean(pivotFile))("reads the supplied file as a verified email attachment", async () => {
-    const result = await postEmail({ pivot: readFileSync(pivotFile!) });
+  it("reads a daily pivot CSV as a verified email attachment", async () => {
+    const result = await postEmail({ pivot: pivotCsv });
     expect(result).toMatchObject({ status: 200, body: { success: true, updatedDays: 2, totalSpend: 1.92, currency: "EUR" } });
     const [scope, days] = result.save.mock.calls[0];
     expect(scope).toMatchObject({ ownerId: binding.ownerId, campaignId: binding.campaignId });

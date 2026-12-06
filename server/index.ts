@@ -93,7 +93,7 @@ if (clerkAppOrigin && (clerkAppOrigin.protocol !== "https:" || clerkAppOrigin.us
 }
 app.use(clerkMiddleware(clerkAppOrigin ? { authorizedParties: [clerkAppOrigin.origin] } : undefined));
 
-// Inbound webhook routes use their own body parsers.
+// Conditionally apply body parsing. Inbound webhook routes use their own parsers.
 app.use((req, res, next) => {
   if (req.path === '/api/mailgun/inbound' || req.path === '/api/sendgrid/inbound' || req.path === INSTAGRAM_SPEND_EMAIL_PATH) {
     return next();

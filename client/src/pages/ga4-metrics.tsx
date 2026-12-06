@@ -379,6 +379,8 @@ export default function GA4Metrics() {
   const [deletingSalesforceRevenueItemPending, setDeletingSalesforceRevenueItemPending] = useState(false);
   const [editingSpendSource, setEditingSpendSource] = useState<any>(null);
   const [deletingSpendSourceId, setDeletingSpendSourceId] = useState<string | null>(null);
+  const [deletingSpendSourcePending, setDeletingSpendSourcePending] = useState(false);
+  const addSpendSourceRef = useRef<HTMLButtonElement>(null);
   const [showRevenueSourcesDialog, setShowRevenueSourcesDialog] = useState(false);
   const [showSpendSourcesDialog, setShowSpendSourcesDialog] = useState(false);
   const [showPipelineProxySourcesDialog, setShowPipelineProxySourcesDialog] = useState(false);
@@ -3139,6 +3141,7 @@ export default function GA4Metrics() {
   const overviewFinancialReportingDate = String(overviewFinancialSnapshot?.reportingDate || "");
   const overviewFinancialRevenueAvailable = overviewFinancialInputs?.revenue?.available === true;
   const overviewFinancialSpendAvailable = overviewFinancialInputs?.spend?.available === true;
+  const overviewFinancialProfitAvailable = overviewFinancialRevenueAvailable && overviewFinancialSpendAvailable;
   const overviewFinancialConversionsAvailable = overviewFinancialInputs?.conversions?.available === true;
   const overviewFinancialRevenue = Number(overviewFinancialInputs?.revenue?.value || 0);
   const retainedRevenueDisplay = useRef<{ key: string; nativeRevenue: number; sources: any[] } | null>(null);
@@ -3181,6 +3184,7 @@ export default function GA4Metrics() {
   const revenueSourcesCount = totalRevenueDisplaySources.length + (ga4NativeRevenueContributes ? 1 : 0);
   const revenuePublicationFailed = revenueDisplaySources.some((source: any) => source.publicationStatus === "failed");
   const overviewFinancialSpend = Number(overviewFinancialInputs?.spend?.value || 0);
+  const overviewFinancialProfit = overviewFinancialRevenue - overviewFinancialSpend;
   const retainedSpendDisplay = useRef<{ key: string; sources: any[] } | null>(null);
   const spendSnapshotDisplay = useMemo(() => {
     const key = JSON.stringify([campaignId, campaignCurrency, overviewFinancialSnapshot?.reportingDate,
@@ -7284,6 +7288,7 @@ export default function GA4Metrics() {
                               {ga4ConnectionUsable && <button
                                 onClick={() => { setEditingSpendSource(null); setShowSpendDialog(true); }}
                                 data-testid="ga4-add-spend-source"
+                                  ref={addSpendSourceRef}
                                 className="p-1 rounded hover:bg-muted text-muted-foreground/70 hover:text-muted-foreground dark:hover:text-muted-foreground/60 transition-colors"
                                 title="Add spend source"
                               >
@@ -7293,17 +7298,19 @@ export default function GA4Metrics() {
                             <p className="text-2xl font-bold text-foreground mt-1">
                               {renderFinancialValue(financialDailySnapshotLoading, overviewFinancialSpendAvailable, formatMoney(overviewFinancialSpend))}
                             </p>
-                            {spendSourcesUnavailable ? (
-                              <p className="mt-2 text-xs text-destructive">Sources unavailable</p>
-                            ) : spendSourcesCount > 0 && (
-                              <button
-                                type="button"
-                                onClick={() => setShowSpendSourcesDialog(true)}
-                                className="mt-2 text-xs text-muted-foreground/70 hover:text-foreground"
-                              >
-                                Sources ({spendSourcesCount})
-                              </button>
-                            )}
+                            <div className="mt-2 min-h-4 text-xs">
+                              {spendSourcesUnavailable ? (
+                                <p className="text-destructive">Sources unavailable</p>
+                              ) : spendSourcesCount > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => setShowSpendSourcesDialog(true)}
+                                  className="text-muted-foreground/70 hover:text-foreground"
+                                >
+                                  Sources ({spendSourcesCount})
+                                </button>
+                              )}
+                            </div>
                           </CardContent>
                         </Card>
                         </div>
@@ -7338,17 +7345,15 @@ export default function GA4Metrics() {
                       <div className="mt-5">
                         <h4 className="text-sm font-semibold text-foreground mb-2">Performance</h4>
                       <div className="grid gap-4 md:grid-cols-3 lg:grid-cols-4">
-                        {overviewFinancialRevenueAvailable && overviewFinancialSpendAvailable && (
-                          <Card>
-                            <CardContent className="p-5">
-                              <p className="text-sm font-medium text-muted-foreground/70">Profit</p>
-                              <p className={`text-2xl font-bold mt-1 ${(overviewFinancialRevenue - overviewFinancialSpend) >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'}`}>
-                                {formatMoney(overviewFinancialRevenue - overviewFinancialSpend)}
-                              </p>
-                              <p className="text-xs text-muted-foreground/70 mt-1">Revenue − Spend</p>
-                            </CardContent>
-                          </Card>
-                        )}
+                        <Card>
+                          <CardContent className="p-5">
+                            <p className="text-sm font-medium text-muted-foreground/70">Profit</p>
+                            <p className={`text-2xl font-bold mt-1 ${!overviewFinancialProfitAvailable ? "text-foreground" : overviewFinancialProfit >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"}`}>
+                              {renderFinancialValue(financialDailySnapshotLoading, overviewFinancialProfitAvailable, formatMoney(overviewFinancialProfit))}
+                            </p>
+                            <p className="text-xs text-muted-foreground/70 mt-1">Revenue − Spend</p>
+                          </CardContent>
+                        </Card>
                         <Card>
                           <CardContent className="p-5">
                             <p className="text-sm font-medium text-muted-foreground/70">ROAS</p>
@@ -7359,7 +7364,7 @@ export default function GA4Metrics() {
                                 overviewFinancialSpend > 0 ? `${overviewFinancialROAS.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: false })}x` : "—"
                               )}
                             </p>
-                            <p className="text-xs text-muted-foreground/70 mt-1">
+                            <p className="text-xs text-muted-foreground/70 mt-1 min-h-8">
                               Revenue ÷ Spend{overviewFinancialSpendAvailable && overviewFinancialSpend <= 0 ? " (needs spend)" : ""}
                             </p>
                           </CardContent>
@@ -7374,7 +7379,7 @@ export default function GA4Metrics() {
                                 overviewFinancialSpend > 0 ? formatPercentage(overviewFinancialROI) : "—"
                               )}
                             </p>
-                            <p className="text-xs text-muted-foreground/70 mt-1">
+                            <p className="text-xs text-muted-foreground/70 mt-1 min-h-8">
                               (Revenue − Spend) ÷ Spend{overviewFinancialSpendAvailable && overviewFinancialSpend <= 0 ? " (needs spend)" : ""}
                             </p>
                           </CardContent>
@@ -7389,7 +7394,7 @@ export default function GA4Metrics() {
                                 overviewFinancialSpend >= 0 && overviewFinancialConversions > 0 ? formatMoney(overviewFinancialCPA) : "—"
                               )}
                             </p>
-                            <p className="text-xs text-muted-foreground/70 mt-1">
+                            <p className="text-xs text-muted-foreground/70 mt-1 min-h-8">
                               Spend ÷ Conversions{!overviewFinancialSpendAvailable ? " (needs spend)" : overviewFinancialConversions <= 0 ? " (needs conversions > 0)" : ""}
                             </p>
                           </CardContent>
@@ -8075,8 +8080,11 @@ export default function GA4Metrics() {
                       </AlertDialogFooter>
                     </AlertDialogContent>
                   </AlertDialog>
-                  <AlertDialog open={!!deletingSpendSourceId} onOpenChange={(open) => { if (!open) setDeletingSpendSourceId(null); }}>
-                    <AlertDialogContent className="bg-card border-border">
+                  <AlertDialog open={!!deletingSpendSourceId} onOpenChange={(open) => { if (!open && !deletingSpendSourcePending) setDeletingSpendSourceId(null); }}>
+                    <AlertDialogContent data-spend-sources-dialog className="bg-card border-border" onCloseAutoFocus={(event) => {
+                      event.preventDefault();
+                      window.requestAnimationFrame(() => addSpendSourceRef.current?.focus({ preventScroll: true }));
+                    }}>
                       <AlertDialogHeader>
                         <AlertDialogTitle className="text-foreground">Remove spend source?</AlertDialogTitle>
                         <AlertDialogDescription className="text-muted-foreground/70">
@@ -8084,16 +8092,21 @@ export default function GA4Metrics() {
                         </AlertDialogDescription>
                       </AlertDialogHeader>
                       <AlertDialogFooter>
-                        <AlertDialogCancel>Cancel</AlertDialogCancel>
+                        <AlertDialogCancel disabled={deletingSpendSourcePending}>Cancel</AlertDialogCancel>
                         <AlertDialogAction
                           className="bg-red-600 hover:bg-red-700 text-white"
-                          onClick={async () => {
+                          disabled={deletingSpendSourcePending}
+                          onClick={async (event) => {
+                            event.preventDefault();
+                            if (!deletingSpendSourceId || deletingSpendSourcePending) return;
+                            setDeletingSpendSourcePending(true);
                             try {
                               const resp = await fetch(`/api/campaigns/${campaignId}/spend-sources/${deletingSpendSourceId}?platformContext=ga4`, { method: "DELETE", credentials: "include" });
                               const json = await resp.json().catch(() => null);
                               if (!resp.ok || json?.success === false) {
                                 throw new Error(json?.error || "Failed to remove spend source");
                               }
+                              setSpendImportFollowUp({ scope: ga4PublicationScope, until: Date.now() + 900_000 });
                               void refetchGA4PublicationStatus();
                               queryClient.invalidateQueries({ queryKey: [`/api/campaigns/${campaignId}/spend-totals?platformContext=ga4`], exact: false });
                               queryClient.invalidateQueries({ queryKey: [`/api/campaigns/${campaignId}/spend-to-date?platformContext=ga4`], exact: false });
@@ -8106,16 +8119,17 @@ export default function GA4Metrics() {
                               void refreshNotificationQueries();
                               queryClient.refetchQueries({ queryKey: [`/api/campaigns/${campaignId}/spend-to-date?platformContext=ga4`], exact: false });
                               queryClient.refetchQueries({ queryKey: [`/api/campaigns/${campaignId}/spend-breakdown?platformContext=ga4`], exact: false });
-                              toast({ title: "Spend source removed", description: "Total Spend has been recalculated." });
+                              toast({ title: "Spend source removed", description: "Total Spend will update when processing finishes." });
                             } catch (e: any) {
                               console.error(e);
                               toast({ title: "Delete failed", description: e?.message || "Please try again.", variant: "destructive" });
                             } finally {
+                              setDeletingSpendSourcePending(false);
                               setDeletingSpendSourceId(null);
                             }
                           }}
                         >
-                          Remove
+                          {deletingSpendSourcePending ? "Removing…" : "Remove"}
                         </AlertDialogAction>
                       </AlertDialogFooter>
                     </AlertDialogContent>

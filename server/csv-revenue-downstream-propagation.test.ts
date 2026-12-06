@@ -122,7 +122,8 @@ describe("GA4 Upload CSV revenue downstream propagation", () => {
     expect(financials).toContain("const overviewFinancialInputs = overviewFinancialSnapshot?.metrics?.financialDaily?.inputs;");
     expect(financials).toContain("const overviewFinancialCPA = computeCpa(overviewFinancialSpend, overviewFinancialConversions);");
     expect(cards).toContain("formatMoney(overviewFinancialRevenue)");
-    expect(cards).toContain("formatMoney(overviewFinancialRevenue - overviewFinancialSpend)");
+    expect(financials).toContain("const overviewFinancialProfit = overviewFinancialRevenue - overviewFinancialSpend;");
+    expect(cards).toContain("renderFinancialValue(financialDailySnapshotLoading, overviewFinancialProfitAvailable, formatMoney(overviewFinancialProfit))");
     expect(cards).toContain('overviewFinancialROAS.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: false })');
     expect(cards).toContain("formatPercentage(overviewFinancialROI)");
     expect(cards).toContain("formatMoney(overviewFinancialCPA)");

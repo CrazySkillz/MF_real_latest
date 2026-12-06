@@ -192,7 +192,7 @@ Visible layout:
 
 - the first desktop row has three columns: `Revenue`, `Spend`, and `Pipeline Proxy`
 - the cards inside those columns are labelled `Total Revenue`, `Total Spend`, and `Expected Revenue`
-- `Performance` contains `ROAS`, `ROI`, and `CPA` cards; `Profit` appears when both revenue and spend are available
+- `Performance` contains `Profit`, `ROAS`, `ROI`, and `CPA` cards. `Profit` shows `Unavailable` until both Revenue and Spend are available.
 - unavailable performance values render as `—` instead of hiding the card
 - the three financial columns render in one row on desktop-width Overview screens and stack responsively on narrower screens
 

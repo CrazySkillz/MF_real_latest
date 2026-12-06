@@ -51,7 +51,7 @@ describe("Ad Comparison precision through the real Reports page", () => {
           : `export function ${args.path.split("/").at(-1)}(){return null}`, loader: "js" }));
       } }],
     });
-    const browser = await chromium.launch({ headless: true });
+    const browser = await chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHROMIUM_CHANNEL });
     const context = await browser.newContext({ viewport: { width: 1400, height: 1050 }, serviceWorkers: "block" });
     const page = await context.newPage();
     const errors: string[] = [], requests: string[] = [], downloads: string[] = [];
@@ -262,8 +262,7 @@ describe("Ad Comparison precision through the real Reports page", () => {
         const pipelineCard = page.getByText("Expected Revenue", { exact: true }).locator("../..");
         await browserExpect(pipelineCard).toContainText("€3,200.00");
         await browserExpect(page.getByText("Total Spend", { exact: true }).locator("../..")).toContainText("Unavailable");
-        for (const metric of ["ROAS", "ROI", "CPA"]) await browserExpect(page.getByText(metric, { exact: true }).locator("..")).toContainText("Unavailable");
-        await browserExpect(page.getByText("Profit", { exact: true })).toHaveCount(0);
+        for (const metric of ["Profit", "ROAS", "ROI", "CPA"]) await browserExpect(page.getByText(metric, { exact: true }).locator("..")).toContainText("Unavailable");
         await revenueCard.getByRole("button", { name: "Sources (3)", exact: true }).click();
         for (const amount of ["€7,653.96", "€250.00", "€100.00"]) await browserExpect(page.getByRole("dialog")).toContainText(amount);
         await page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).click();

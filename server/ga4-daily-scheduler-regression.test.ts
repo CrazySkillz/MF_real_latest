@@ -3,7 +3,7 @@ import { readFileSync } from "fs";
 import { join } from "path";
 import { afterEach, beforeEach, vi } from "vitest";
 import { GA4_CONVERSION_EVENTS_SNAPSHOT_VERSION, ga4Service } from "./analytics";
-import { backfillMissingGA4OverviewSnapshots, getGA4AlignedRefreshState, getGA4DailyRecomputeFailure, getGA4DailyRefreshFailure, getGA4DailySchedulerConfig, getNextGA4DailyRunAt, isGA4AlignedRefreshReady, parseGA4AlignedRefreshMarker, refreshAllGA4DailyMetrics } from "./ga4-daily-scheduler";
+import { backfillMissingGA4OverviewSnapshots, getGA4AlignedRefreshState, getGA4DailyRecomputeFailure, getGA4DailyRefreshFailure, getGA4DailySchedulerConfig, getGA4DailySchedulerStatus, getNextGA4DailyRunAt, isGA4AlignedRefreshReady, parseGA4AlignedRefreshMarker, refreshAllGA4DailyMetrics, startGA4DailyScheduler, stopGA4DailyScheduler } from "./ga4-daily-scheduler";
 import { runGA4DailyKPIAndBenchmarkJobs } from "./ga4-kpi-benchmark-jobs";
 import { storage } from "./storage";
 
@@ -48,6 +48,19 @@ describe("GA4 startup recovery after a missed scheduled slot", () => {
     vi.spyOn(storage, "getExecutiveSummaryDailyComparisonData").mockImplementation(async () => ({ current: { notes: marker }, previous: null } as any));
   });
   afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); vi.unstubAllEnvs(); });
+
+  it.each([true, false])("preserves scheduled runs and recovery with a rollout bootstrap guard active: %s", async active => {
+    vi.setSystemTime(new Date("2026-10-17T17:30:00Z"));
+    vi.stubEnv("GA4_SKIP_STARTUP_BOOTSTRAP_UNTIL", active ? "2026-10-17T17:45:00Z" : "2026-10-17T17:25:00Z");
+    const recovery = vi.spyOn(storage, "getRecoverableGA4RefreshWork").mockResolvedValue([]);
+    try {
+      startGA4DailyScheduler();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(getGA4DailySchedulerStatus()).toMatchObject({ timerScheduled: true, nextRunAt: "2026-10-17T18:00:00.000Z" });
+      expect(recovery).toHaveBeenCalledOnce();
+      expect(storage.getGA4OverviewSnapshot).toHaveBeenCalledTimes(active ? 0 : 1);
+    } finally { stopGA4DailyScheduler(); }
+  });
 
   it("skips provider recovery when a read erased the marker but matching completed work survives", async () => {
     vi.setSystemTime(new Date("2026-10-17T17:59:59Z"));

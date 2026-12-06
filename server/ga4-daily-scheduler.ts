@@ -1528,13 +1528,17 @@ export function startGA4DailyScheduler(port?: number): void {
       });
   };
   (global as any).ga4DailyRecoveryTimer = setTimeout(recover, 60_000);
-  void backfillMissingGA4OverviewSnapshots().then((campaignIds) => {
-    if (campaignIds.length > 0) {
-      console.log(`[GA4 Daily] Daily publication bootstrap attempted for ${campaignIds.length} campaign(s)`);
-    }
-  }).catch((error: any) => {
-    console.warn("[GA4 Daily] Daily publication bootstrap discovery failed:", error?.message || error);
-  });
+  if (Date.parse(process.env.GA4_SKIP_STARTUP_BOOTSTRAP_UNTIL || "") > Date.now()) {
+    console.log("[GA4 Daily] Unscheduled publication bootstrap skipped for this rollout");
+  } else {
+    void backfillMissingGA4OverviewSnapshots().then((campaignIds) => {
+      if (campaignIds.length > 0) {
+        console.log(`[GA4 Daily] Daily publication bootstrap attempted for ${campaignIds.length} campaign(s)`);
+      }
+    }).catch((error: any) => {
+      console.warn("[GA4 Daily] Daily publication bootstrap discovery failed:", error?.message || error);
+    });
+  }
   void scheduleNextRun();
 }
 

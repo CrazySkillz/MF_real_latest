@@ -61,7 +61,8 @@ export function InstagramSpendSetup({ campaignId, sourceId, initialMappingConfig
   const details = preview ?? (!pending && isValidPreview(savedPreview) ? savedPreview : null);
   const savedVisibleIds = (savedMapping?.selectedCampaignIds ?? []).filter(id => preview?.campaigns.some(c => c.id === id));
   const selectionChanged = selected.length !== savedVisibleIds.length || selected.some(id => !savedVisibleIds.includes(id));
-  const canSave = !!preview && !busy && selected.length > 0 && selected.every(id => preview.campaigns.some(c => c.id === id))
+  const canSave = !!preview && !busy && (selected.length > 0 || (isEditing && !preview.accountChange))
+    && selected.every(id => preview.campaigns.some(c => c.id === id))
     && (!isEditing || !!preview.accountChange || selectionChanged);
   const hideConnectionControls = isEditing && !status;
   const connected = status?.connected ?? Boolean(isEditing && savedMapping?.adAccountName);

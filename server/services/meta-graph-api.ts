@@ -235,6 +235,12 @@ export class MetaGraphAPIClient {
     const validDate = (date: string) => /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(Date.parse(date)) && new Date(date).toISOString().slice(0, 10) === date;
     if (!/^\d+$/.test(input.adAccountId) || !validDate(input.startDate) || !validDate(input.endDate) || input.startDate > input.endDate
       || (Date.parse(input.endDate) - Date.parse(input.startDate)) / 86400000 > 1095) throw new Error("Instagram spend requires a valid imported date range of at most three years");
+    const daily = new Map<string, number>();
+    for (let date = input.startDate; date <= input.endDate; date = new Date(Date.parse(date) + 86400000).toISOString().slice(0, 10)) daily.set(date, 0);
+    if (input.selectedCampaignIds?.length === 0) {
+      return { amount: 0, currency: input.currency, timeZone: input.timeZone, startDate: input.startDate, endDate: input.endDate,
+        campaigns: [], records: Array.from(daily.keys(), date => ({ date, spend: '0.00', currency: input.currency })) };
+    }
     const account = await this.getInstagramSpendAccount(input.adAccountId);
     if (account?.id !== `act_${input.adAccountId}` || account.currency !== input.currency) throw new Error("Instagram ad-account currency must match the campaign currency; automatic currency conversion is not supported");
     const zone = (value: string) => new Intl.DateTimeFormat('en', { timeZone: value }).resolvedOptions().timeZone;
@@ -246,9 +252,8 @@ export class MetaGraphAPIClient {
       names.set(row.id, row.name);
     }
     const selected = input.selectedCampaignIds;
-    if (selected && (!selected.length || new Set(selected).size !== selected.length || selected.some(id => !names.has(id)))) throw new Error("Selected Instagram campaigns are unavailable in this ad account");
-    const daily = new Map<string, number>(), totals = new Map<string, number>(), seen = new Set<string>();
-    for (let date = input.startDate; date <= input.endDate; date = new Date(Date.parse(date) + 86400000).toISOString().slice(0, 10)) daily.set(date, 0);
+    if (selected && (new Set(selected).size !== selected.length || selected.some(id => !names.has(id)))) throw new Error("Selected Instagram campaigns are unavailable in this ad account");
+    const totals = new Map<string, number>(), seen = new Set<string>();
     // Monthly requests avoid oversized synchronous year-long Insights responses.
     for (let start = input.startDate; start <= input.endDate;) {
       const end = new Date(Math.min(Date.parse(input.endDate), Date.parse(start) + 30 * 86400000)).toISOString().slice(0, 10);

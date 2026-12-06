@@ -236,7 +236,9 @@ describe("Google Ads GA4 Overview spend lifecycle and downstream regression guar
     expect(financials).toContain("const financialROI = computeRoiPercent(financialRevenue, financialSpend);");
     expect(financials).toContain("const financialCPA = computeCpa(financialSpend, financialConversions);");
     expect(insights).toContain('sourceType === "ad_platforms" && adPlatform === "google_ads"');
-    expect(cards).toContain("formatMoney(overviewFinancialRevenue - overviewFinancialSpend)");
+    expect(financials).toContain("const overviewFinancialProfit = overviewFinancialRevenue - overviewFinancialSpend;");
+    expect(financials).toContain("const overviewFinancialProfitAvailable = overviewFinancialRevenueAvailable && overviewFinancialSpendAvailable;");
+    expect(cards).toContain("renderFinancialValue(financialDailySnapshotLoading, overviewFinancialProfitAvailable, formatMoney(overviewFinancialProfit))");
     expect(cards).toContain('`${overviewFinancialROAS.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: false })}x`');
     expect(cards).toContain("formatPercentage(overviewFinancialROI)");
     expect(cards).toContain("overviewFinancialRevenueAvailable && overviewFinancialSpendAvailable");

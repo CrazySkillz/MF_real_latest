@@ -7364,7 +7364,7 @@ export default function GA4Metrics() {
                                 overviewFinancialSpend > 0 ? `${overviewFinancialROAS.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: false })}x` : "—"
                               )}
                             </p>
-                            <p className="text-xs text-muted-foreground/70 mt-1">
+                            <p className="text-xs text-muted-foreground/70 mt-1 min-h-8">
                               Revenue ÷ Spend{overviewFinancialSpendAvailable && overviewFinancialSpend <= 0 ? " (needs spend)" : ""}
                             </p>
                           </CardContent>
@@ -7379,7 +7379,7 @@ export default function GA4Metrics() {
                                 overviewFinancialSpend > 0 ? formatPercentage(overviewFinancialROI) : "—"
                               )}
                             </p>
-                            <p className="text-xs text-muted-foreground/70 mt-1">
+                            <p className="text-xs text-muted-foreground/70 mt-1 min-h-8">
                               (Revenue − Spend) ÷ Spend{overviewFinancialSpendAvailable && overviewFinancialSpend <= 0 ? " (needs spend)" : ""}
                             </p>
                           </CardContent>
@@ -7394,7 +7394,7 @@ export default function GA4Metrics() {
                                 overviewFinancialSpend >= 0 && overviewFinancialConversions > 0 ? formatMoney(overviewFinancialCPA) : "—"
                               )}
                             </p>
-                            <p className="text-xs text-muted-foreground/70 mt-1">
+                            <p className="text-xs text-muted-foreground/70 mt-1 min-h-8">
                               Spend ÷ Conversions{!overviewFinancialSpendAvailable ? " (needs spend)" : overviewFinancialConversions <= 0 ? " (needs conversions > 0)" : ""}
                             </p>
                           </CardContent>

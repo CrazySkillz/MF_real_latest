@@ -557,13 +557,13 @@ describe("GA4 browser publication coordination", () => {
         campaignId: "a", queryClient: { invalidateQueries: vi.fn(async () => {}), refetchQueries: vi.fn(async () => {}) },
         refetchGA4PublicationStatus: refresh, refreshNotificationQueries: noop, fetch: request, toast, console: { error: noop },
         setSpendImportFollowUp: followUp, ga4PublicationScope: JSON.stringify(["a", "123"]),
-        deletingSpendSourceId: "spend-a", deletingRevenueSourceId: "source-a", deletingHubSpotRevenueItem: item, deletingSalesforceRevenueItem: item,
+        deletingSpendSourceId: "spend-a", deletingSpendSourcePending: false, deletingRevenueSourceId: "source-a", deletingHubSpotRevenueItem: item, deletingSalesforceRevenueItem: item,
         deletingPipelineProxySource: { sourceId: "source-a", sourceType: "hubspot", providerLabel: "HubSpot" },
-        setDeletingSpendSourceId: noop, setDeletingRevenueSourceId: noop, setDeletingPipelineProxySource: noop, setDeletingPipelineProxySourcePending: noop,
+        setDeletingSpendSourceId: noop, setDeletingSpendSourcePending: noop, setDeletingRevenueSourceId: noop, setDeletingPipelineProxySource: noop, setDeletingPipelineProxySourcePending: noop,
         setDeletingHubSpotRevenueItemPending: noop, setDeletingHubSpotRevenueItem: noop, setDeletingSalesforceRevenueItemPending: noop, setDeletingSalesforceRevenueItem: noop,
       });
       await callbackFn({ preventDefault: noop });
-      if (marker === "AddSpendWizardModal" || marker === "AddRevenueWizardModal") {
+      if (ok && (marker === "AddSpendWizardModal" || marker === "AddRevenueWizardModal" || _label === "spend removal")) {
         expect(followUp).toHaveBeenCalledWith({ scope: JSON.stringify(["a", "123"]), until: expect.any(Number) });
         expect(followUp.mock.calls[0][0].until).toBeGreaterThanOrEqual(before + 900_000);
         const view = browser();

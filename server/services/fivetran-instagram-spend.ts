@@ -215,14 +215,49 @@ async function readWarehouse(scope: FivetranInstagramScope, startDate: string, e
     return { account: account.rows[0], rows: facts.rows };
   } catch (error) {
     await client.query('ROLLBACK').catch(() => {});
-    if ((error as any)?.code === '42P01') throw new FivetranInstagramError('Fivetran is still preparing the first Instagram spend report.');
+    if ((error as any)?.code === '42P01') return null;
     throw error;
   } finally { client.release(); }
 }
 
+type SpendWindow = { currency: string; timeZone: string; startDate: string; endDate: string };
+
+function verifyAccount(account: { currency: string; timezone_name: string } | undefined, { currency, timeZone }: SpendWindow) {
+  let matchesTimeZone = false;
+  try {
+    const canonical = (zone: string) => new Intl.DateTimeFormat('en', { timeZone: zone }).resolvedOptions().timeZone;
+    matchesTimeZone = !!account?.timezone_name && canonical(account.timezone_name) === canonical(normalizeReportingTimeZone(timeZone));
+  } catch { /* An unknown provider time zone cannot be matched. */ }
+  if (!matchesTimeZone || account?.currency !== currency) {
+    throw new FivetranInstagramError('The Meta ad account currency and reporting time zone must match this campaign.');
+  }
+}
+
+export async function getFivetranInstagramPreview(scope: FivetranInstagramScope, window: SpendWindow) {
+  const remote = await getRemote(scope);
+  if (!remote.status.is_historical_sync || remote.status.setup_state !== 'connected' || remote.paused || remote.failed_at) {
+    return getFivetranInstagramReport(scope, window);
+  }
+
+  const recentStart = new Date(`${window.endDate}T00:00:00Z`);
+  recentStart.setUTCDate(recentStart.getUTCDate() - 29);
+  const recentDate = recentStart.toISOString().slice(0, 10);
+  const startDate = window.startDate > recentDate ? window.startDate : recentDate;
+  const preview = { ...window, startDate, historyLoading: true as const, campaigns: [] as Array<{ id: string; name: string; spend: number }> };
+  const batch = await readWarehouse(scope, startDate, window.endDate);
+  if (!batch?.account) return preview;
+  verifyAccount(batch.account, window);
+  const observed = normalizeFivetranInstagramReport(batch.rows, { ...window, startDate, accountId: scope.adAccountId });
+  if (!observed.records.length) return preview;
+
+  // Return the observed row dates. Missing days may still be syncing.
+  return { ...preview, campaigns: observed.campaigns,
+    startDate: observed.records[0].date, endDate: observed.records[observed.records.length - 1].date };
+}
+
 export async function getFivetranInstagramReport(scope: FivetranInstagramScope, {
   currency, timeZone, startDate, endDate, selectedCampaignIds,
-}: { currency: string; timeZone: string; startDate: string; endDate: string; selectedCampaignIds?: string[] }) {
+}: SpendWindow & { selectedCampaignIds?: string[] }) {
   const readySync = async () => {
     const remote = await getRemote(scope);
     if (remote.status.setup_state !== 'connected' || remote.paused || remote.status.is_historical_sync ||
@@ -234,15 +269,10 @@ export async function getFivetranInstagramReport(scope: FivetranInstagramScope, 
     return remote.succeeded_at;
   };
   const syncedAt = await readySync();
-  const { account, rows } = await readWarehouse(scope, startDate, endDate);
-  let matchesTimeZone = false;
-  try {
-    const canonical = (zone: string) => new Intl.DateTimeFormat('en', { timeZone: zone }).resolvedOptions().timeZone;
-    matchesTimeZone = Boolean(account?.timezone_name) && canonical(account.timezone_name) === canonical(normalizeReportingTimeZone(timeZone));
-  } catch { /* An unknown provider time zone cannot be matched. */ }
-  if (!matchesTimeZone || account.currency !== currency) {
-    throw new FivetranInstagramError('The Meta ad account currency and reporting time zone must match this campaign.');
-  }
+  const batch = await readWarehouse(scope, startDate, endDate);
+  if (!batch) throw new FivetranInstagramError('Fivetran is still preparing the first Instagram spend report.');
+  const { account, rows } = batch;
+  verifyAccount(account, { currency, timeZone, startDate, endDate });
   if (await readySync() !== syncedAt) throw new FivetranInstagramError('The Instagram spend sync changed during import. Try again.');
   return { ...normalizeFivetranInstagramReport(rows, { accountId: scope.adAccountId, currency, startDate, endDate, selectedCampaignIds }),
     currency, timeZone, startDate, endDate, accountName: String(account.name || scope.adAccountId), syncedAt };

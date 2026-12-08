@@ -8,7 +8,7 @@ import { getFinancialImportRequestId, completeFinancialImportRequest } from '@/l
 import { useToast } from '@/hooks/use-toast';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@/components/ui/alert-dialog';
 
-type Preview = { campaigns: Array<{ id: string; name: string; spend: number }>; currency: string; timeZone: string; startDate: string; endDate: string };
+type Preview = { campaigns: Array<{ id: string; name: string; spend: number }>; currency: string; timeZone: string; startDate: string; endDate: string; historyLoading?: true };
 type AccountChange = { accountId: string; authorization: unknown };
 type SavedMapping = Omit<Preview, 'campaigns'> & {
   adAccountId?: string;
@@ -67,7 +67,7 @@ export function InstagramSpendSetup({ campaignId, sourceId, initialMappingConfig
   const details = preview ?? (!pending && isValidPreview(savedPreview) ? savedPreview : null);
   const savedVisibleIds = (savedMapping?.selectedCampaignIds ?? []).filter(id => preview?.campaigns.some(c => c.id === id));
   const selectionChanged = selected.length !== savedVisibleIds.length || selected.some(id => !savedVisibleIds.includes(id));
-  const canSave = !!preview && !busy && (selected.length > 0 || (isEditing && !preview.accountChange))
+  const canSave = !!preview && !preview.historyLoading && !busy && (selected.length > 0 || (isEditing && !preview.accountChange))
     && selected.every(id => preview.campaigns.some(c => c.id === id))
     && (!isEditing || !!preview.accountChange || selectionChanged);
   const hideConnectionControls = isEditing && !status;
@@ -102,12 +102,18 @@ export function InstagramSpendSetup({ campaignId, sourceId, initialMappingConfig
   }
   async function loadSetup() {
     const data = await loadStatus();
-    if ((sourceId || data.source) && data.connected && !data.conflict) await loadPreview();
+    if (!data.conflict && (((sourceId || data.source) && data.connected) ||
+      (!sourceId && !data.source && data.provider === 'fivetran' && data.accountId))) await loadPreview();
   }
   useEffect(() => {
     generation.current++; void run(loadSetup);
     return () => { generation.current++; popupCleanup.current(); };
   }, [campaignId, sourceId]);
+  useEffect(() => {
+    if (!preview?.historyLoading || busy) return;
+    const timeout = window.setTimeout(() => { void run(loadPreview); }, 30_000);
+    return () => window.clearTimeout(timeout);
+  }, [campaignId, sourceId, preview?.historyLoading, busy]);
   async function run(action: () => Promise<void>) {
     const id = generation.current;
     setBusy(true); setError('');
@@ -234,8 +240,12 @@ export function InstagramSpendSetup({ campaignId, sourceId, initialMappingConfig
         spellCheck={false} required maxLength={8192} value={reportLink} onChange={event => setReportLink(event.target.value)} disabled={busy} />
       <Button type="submit" variant="outline" disabled={busy || !reportLink.trim()}>Import Meta report</Button>
     </form>}
-    {details && <div className="space-y-3">
-      <p className="text-sm text-muted-foreground">Instagram spend: {details.startDate} – {details.endDate} ({details.timeZone})</p>
+    {details?.historyLoading && <p role="status" className="text-sm text-muted-foreground">
+      {details.campaigns.length ? 'Older spend is still syncing. You can import the full report when it’s ready.'
+        : 'Fivetran is syncing Instagram spend. Recent spend will appear here as it arrives.'}
+    </p>}
+    {details && (!details.historyLoading || details.campaigns.length > 0) && <div className="space-y-3">
+      <p className="text-sm text-muted-foreground">{details.historyLoading ? 'Recent Instagram spend received' : 'Instagram spend'}: {details.startDate} – {details.endDate} ({details.timeZone})</p>
       <p className="text-sm">Select the campaigns that belong to this campaign. Do not import the same spend again from another source.</p>
       <div className={`${isEditing ? 'h-40' : 'max-h-80'} overflow-y-auto rounded-lg border divide-y`}>
         {details.campaigns.map(c => <label key={c.id} className="flex items-center gap-3 p-3 cursor-pointer">
@@ -244,7 +254,7 @@ export function InstagramSpendSetup({ campaignId, sourceId, initialMappingConfig
         </label>)}
         {!details.campaigns.length && <p className="p-3">No campaigns found in this ad account.</p>}
       </div>
-      <p>Selected Instagram spend: <strong>{money(details.campaigns.filter(c => selected.includes(c.id)).reduce((sum, c) => sum + c.spend, 0))}</strong></p>
+      <p>{details.historyLoading ? 'Selected recent spend received' : 'Selected Instagram spend'}: <strong>{money(details.campaigns.filter(c => selected.includes(c.id)).reduce((sum, c) => sum + c.spend, 0))}</strong></p>
       <p className="text-sm text-muted-foreground">Saved selections update automatically at the campaign’s existing scheduled refreshes.</p>
       <Button disabled={!canSave} onClick={() => void run(async () => {
         if (!preview || !canSave) return;

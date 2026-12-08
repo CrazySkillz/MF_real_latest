@@ -23,9 +23,10 @@ export async function downloadMetaSpendReport(link: string): Promise<Buffer> {
     url = new URL(link);
     if (url.username || url.password || url.hash) throw invalidLink;
     if (url.origin === "https://deref-gmx.com" && url.pathname === "/r/" && url.search.startsWith("?to=")) {
-      // GMX can embed the destination with its query string intact or URL-encode it.
+      // GMX can encode the whole destination or only its query string.
       const destination = url.search.slice("?to=".length);
-      url = new URL(destination.startsWith("https://") ? destination : url.searchParams.get("to") ?? "");
+      const hasUnencodedQuery = destination.startsWith("https://") && destination.includes("?");
+      url = new URL(hasUnencodedQuery ? destination : url.searchParams.get("to") ?? "");
     }
   } catch { throw invalidLink; }
   if (url.origin !== "https://www.facebook.com" || url.username || url.password || url.hash) throw invalidLink;

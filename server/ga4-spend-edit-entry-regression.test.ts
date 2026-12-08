@@ -192,8 +192,10 @@ describe("GA4 Spend source edit entry", () => {
       '<Card className="hidden" onClick={() => setStep("manual")}>',
     );
 
-    expect(statusCheck).toContain("setActiveCsvSpendSources(sources.filter");
-    expect(statusCheck).toContain('source?.sourceType || "").toLowerCase() === "csv"');
+    const csvFilter = sliceBetween(modal, "const isRegularCsvSpendSource", "const isGoogleAdsSpendSource");
+    expect(statusCheck).toContain("setActiveCsvSpendSources(sources.filter(isRegularCsvSpendSource))");
+    expect(csvFilter).toContain('source?.sourceType || "").toLowerCase() === "csv"');
+    expect(csvFilter).toContain('!String(source?.id || "").startsWith("instagram-email-")');
     expect(csvCard).toContain("<span>Uploaded</span>");
     expect(csvCard).toContain("Add another file");
     expect(csvCard).toContain('setStep("csv");');
@@ -202,6 +204,7 @@ describe("GA4 Spend source edit entry", () => {
     expect(csvCard).toContain("Open Spend Sources and use the trash icon beside the file you want to remove.");
     expect(csvCard).toContain("Each additional file is a separate source and adds to Total Spend.");
     expect(handler).toContain('cache: "no-store"');
+    expect(handler).toContain("currentJson.sources.filter(isRegularCsvSpendSource)");
     expect(handler).toContain("currentCsvSources.length !== 1");
     expect(handler).toContain('/spend-sources/${encodeURIComponent(sourceId)}${contextQuery}');
     expect(handler).toContain('method: "DELETE"');

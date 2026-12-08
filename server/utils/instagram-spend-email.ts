@@ -19,6 +19,8 @@ export const instagramSpendEmailBinding = z.object({
   }),
 }).strict();
 export type InstagramSpendEmailBinding = z.infer<typeof instagramSpendEmailBinding>;
+export const instagramSpendReportBinding = instagramSpendEmailBinding.omit({ recipient: true, sender: true });
+export type InstagramSpendReportBinding = z.infer<typeof instagramSpendReportBinding>;
 export const instagramSpendEmailRouting = instagramSpendEmailBinding.partial({
   ownerId: true, currency: true, timeZone: true, metaCampaignName: true,
 });
@@ -37,7 +39,7 @@ export class InstagramSpendEmailError extends Error {
 
 export function readInstagramSpendEmailReport(
   csv: Buffer,
-  binding: Omit<InstagramSpendEmailBinding, "metaCampaignName"> & { metaCampaignName?: string },
+  binding: Omit<InstagramSpendReportBinding, "metaCampaignName"> & { metaCampaignName?: string },
   reportedAt: number,
 ): { metaCampaignName: string; metaCampaignId?: string; days: InstagramSpendEmailDay[] } {
   const { headers, rows } = parseCsvText(new TextDecoder("utf-8", { fatal: true }).decode(csv), 5_000, { strict: true });

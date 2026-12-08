@@ -1,6 +1,6 @@
 import { billingCustomers, billingEnrollments, googleSheetsClientServiceAccounts, type BillingEnrollment, type GoogleSheetsClientServiceAccount } from "@shared/schema";
 import { getGoogleSheetsClientServiceAccountEmail } from "./utils/google-sheets-service-account";
-import { INSTAGRAM_SPEND_EMAIL_METHOD, INSTAGRAM_SPEND_EMAIL_SOURCE_PREFIX, InstagramSpendEmailError, instagramSpendEmailDay, mergeInstagramSpendEmailDays, type InstagramSpendEmailBinding, type InstagramSpendEmailDay } from "./utils/instagram-spend-email";
+import { INSTAGRAM_SPEND_EMAIL_METHOD, INSTAGRAM_SPEND_EMAIL_SOURCE_PREFIX, InstagramSpendEmailError, instagramSpendEmailDay, mergeInstagramSpendEmailDays, type InstagramSpendReportBinding, type InstagramSpendEmailDay } from "./utils/instagram-spend-email";
 import { type Client, type InsertClient, type Campaign, type InsertCampaign, type Metric, type InsertMetric, type Integration, type InsertIntegration, type PerformanceData, type InsertPerformanceData, type GA4Connection, type InsertGA4Connection, type GA4DailyMetric, type InsertGA4DailyMetric, type GA4OverviewSnapshot, type LinkedInDailyMetric, type InsertLinkedInDailyMetric, type SpendSource, type InsertSpendSource, type SpendRecord, type InsertSpendRecord, type RevenueSource, type InsertRevenueSource, type RevenueRecord, type InsertRevenueRecord, type GoogleSheetsConnection, type InsertGoogleSheetsConnection, type HubspotConnection, type InsertHubspotConnection, type SalesforceConnection, type InsertSalesforceConnection, type ShopifyConnection, type InsertShopifyConnection, type LinkedInConnection, type InsertLinkedInConnection, type MetaConnection, type InsertMetaConnection, type MetaDailyMetric, type InsertMetaDailyMetric, type MetaKpi, type InsertMetaKpi, type MetaBenchmark, type InsertMetaBenchmark, type MetaReport, type InsertMetaReport, type GoogleAdsConnection, type InsertGoogleAdsConnection, type GoogleAdsDailyMetric, type InsertGoogleAdsDailyMetric, type LinkedInImportSession, type InsertLinkedInImportSession, type LinkedInImportMetric, type InsertLinkedInImportMetric, type LinkedInAdPerformance, type InsertLinkedInAdPerformance, type LinkedInReport, type InsertLinkedInReport, type CustomIntegration, type InsertCustomIntegration, type CustomIntegrationMetrics, type InsertCustomIntegrationMetrics, type ConversionEvent, type InsertConversionEvent, type KPI, type InsertKPI, type KPIPeriod, type KPIProgress, type InsertKPIProgress, type KPIAlert, type InsertKPIAlert, type KPIReport, type InsertKPIReport, type Benchmark, type InsertBenchmark, type BenchmarkHistory, type InsertBenchmarkHistory, type MetricSnapshot, type InsertMetricSnapshot, type FinancialDailySnapshotInput, financialDailySnapshotInputSchema, type Notification, type InsertNotification, type ABTest, type InsertABTest, type ABTestVariant, type InsertABTestVariant, type ABTestResult, type InsertABTestResult, type ABTestEvent, type InsertABTestEvent, type AttributionModel, type InsertAttributionModel, type CustomerJourney, type InsertCustomerJourney, type Touchpoint, type InsertTouchpoint, type AttributionResult, type InsertAttributionResult, type AttributionInsight, type InsertAttributionInsight, clients, campaigns, metrics, integrations, performanceData, ga4Connections, ga4DailyMetrics, ga4OverviewSnapshots, linkedinDailyMetrics, spendSources, spendRecords, revenueSources, revenueRecords, notifications, emailAlertEvents, googleSheetsConnections, hubspotConnections, salesforceConnections, shopifyConnections, linkedinConnections, metaConnections, metaDailyMetrics, metaKpis, metaBenchmarks, metaReports, googleAdsConnections, googleAdsDailyMetrics, linkedinImportSessions, linkedinImportMetrics, linkedinAdPerformance, linkedinReports, reportSnapshots, reportSendEvents, customIntegrations, customIntegrationMetrics, conversionEvents, kpis, kpiPeriods, kpiProgress, kpiAlerts, kpiReports, benchmarks, benchmarkHistory, metricSnapshots, abTests, abTestVariants, abTestResults, abTestEvents, attributionModels, customerJourneys, touchpoints, attributionResults, attributionInsights } from "@shared/schema";
 import { type InstagramConnection, type InsertInstagramConnection, type InstagramDailyMetric, type InsertInstagramDailyMetric, type TikTokConnection, type InsertTikTokConnection, type TikTokDailyMetric, type InsertTikTokDailyMetric, instagramConnections, instagramDailyMetrics, tiktokConnections, tiktokDailyMetrics } from "@shared/schema";
 import { type GA4GoogleAdsSpendConnection, type InsertGA4GoogleAdsSpendConnection, type GA4GoogleAdsSpendDailyMetric, type InsertGA4GoogleAdsSpendDailyMetric, ga4GoogleAdsSpendConnections, ga4GoogleAdsSpendDailyMetrics } from "@shared/schema";
@@ -321,7 +321,7 @@ export interface IStorage {
     source: InsertSpendSource,
     records: Array<Omit<InsertSpendRecord, "spendSourceId">>,
   ): Promise<SpendSource>;
-  importInstagramSpendEmail(binding: InstagramSpendEmailBinding, days: InstagramSpendEmailDay[]): Promise<{ sourceId: string; updatedDays: number; totalSpend: number }>;
+  importInstagramSpendEmail(binding: InstagramSpendReportBinding, days: InstagramSpendEmailDay[], reportInput?: "email" | "link"): Promise<{ sourceId: string; updatedDays: number; totalSpend: number }>;
   getSpendTotalForRange(campaignId: string, startDate: string, endDate: string, platformContext?: SpendPlatformContext): Promise<{ totalSpend: number; currency?: string; sourceIds: string[] }>;
   getSpendBreakdownBySource(campaignId: string, startDate: string, endDate: string, platformContext?: SpendPlatformContext): Promise<Array<{ sourceId: string; displayName: string; sourceType: string; spend: number; currency?: string }>>;
 
@@ -2942,7 +2942,7 @@ export class DatabaseStorage implements IStorage {
           || source.currency !== parent.currency || records.some(r => r.currency !== parent.currency)) throw new Error('Instagram spend inputs changed. Reopen setup and try again.');
         if (!existingSourceId) {
           const sources = await tx.select().from(spendSources).where(and(eq(spendSources.campaignId, campaignId), eq(spendSources.isActive, true), spendPlatformContextPredicate('ga4')));
-          if (sources.some((s: SpendSource) => s.id.startsWith(INSTAGRAM_SPEND_EMAIL_SOURCE_PREFIX))) throw new Error('Remove the Instagram email source before connecting Instagram through Meta.');
+          if (sources.some((s: SpendSource) => s.id.startsWith(INSTAGRAM_SPEND_EMAIL_SOURCE_PREFIX))) throw new Error('Remove the Instagram report source before connecting Instagram through Meta.');
           if (sources.some((s: SpendSource) => s.sourceType === 'ad_platforms' && (s.displayName === 'Instagram' || JSON.parse(s.mappingConfig || '{}').platform === 'instagram'))) throw new Error('Instagram spend already exists. Edit the existing source.');
         }
         if (expected.replacementConnection) {
@@ -3021,7 +3021,7 @@ export class DatabaseStorage implements IStorage {
     source: InsertSpendSource,
     records: Array<Omit<InsertSpendRecord, "spendSourceId">>,
   ): Promise<SpendSource> {
-    if (existingSourceId?.startsWith(INSTAGRAM_SPEND_EMAIL_SOURCE_PREFIX)) throw new Error("This spend source is updated by email reports.");
+    if (existingSourceId?.startsWith(INSTAGRAM_SPEND_EMAIL_SOURCE_PREFIX)) throw new Error("Update this spend source with an Instagram report.");
     const transaction = !source.platformContext || source.platformContext === 'ga4' ? (write: (tx: any) => Promise<SpendSource>) => this.writeGA4RefreshInputChange(campaignId, write, 0, false, true, undefined, true) : db.transaction.bind(db);
     return await transaction(async (tx: any) => {
       const platformContext = String((source as any)?.platformContext || "").trim() as SpendPlatformContext;
@@ -3060,7 +3060,7 @@ export class DatabaseStorage implements IStorage {
     });
   }
 
-  async importInstagramSpendEmail(binding: InstagramSpendEmailBinding, days: InstagramSpendEmailDay[]) {
+  async importInstagramSpendEmail(binding: InstagramSpendReportBinding, days: InstagramSpendEmailDay[], reportInput: "email" | "link" = "email") {
     const { campaignId, ownerId, currency, timeZone, metaCampaignName, metaCampaignId } = binding;
     const sourceId = `${INSTAGRAM_SPEND_EMAIL_SOURCE_PREFIX}${campaignId}`;
     let updatedDays = 0;
@@ -3085,13 +3085,21 @@ export class DatabaseStorage implements IStorage {
       }
       const source = sources.find(entry => entry.id === sourceId);
       const mapping = source && JSON.parse(source.mappingConfig || "{}");
-      if (source && (!source.isActive || source.sourceType !== "csv" || source.currency !== currency ||
-          mapping.importMethod !== INSTAGRAM_SPEND_EMAIL_METHOD || mapping.timeZone !== timeZone ||
-          (mapping.ownerId && mapping.ownerId !== ownerId) ||
-          mapping.metaCampaignName !== metaCampaignName || mapping.metaCampaignId !== metaCampaignId)) {
-        throw new InstagramSpendEmailError(409, "The configured Instagram email source has been removed or changed.");
+      const restoreReportSource = source?.isActive === false && reportInput === "link" && mapping?.reportInput === "link";
+      if (source && ((!source.isActive && !restoreReportSource) || source.sourceType !== "csv" ||
+          mapping.importMethod !== INSTAGRAM_SPEND_EMAIL_METHOD || (mapping.reportInput ?? "email") !== reportInput ||
+          (mapping.ownerId && mapping.ownerId !== ownerId) || (source.isActive &&
+            (source.currency !== currency || mapping.timeZone !== timeZone ||
+              mapping.metaCampaignName !== metaCampaignName || mapping.metaCampaignId !== metaCampaignId)))) {
+        throw new InstagramSpendEmailError(409, "The configured Instagram report source has been removed or changed.");
       }
-      const savedDays = source ? instagramSpendEmailDay.array().parse(mapping.days) : [];
+      if (restoreReportSource) {
+        const [remainingRecord] = await tx.select({ id: spendRecords.id }).from(spendRecords).where(and(
+          eq(spendRecords.campaignId, campaignId), eq(spendRecords.spendSourceId, sourceId),
+        )).limit(1);
+        if (remainingRecord) throw new InstagramSpendEmailError(409, "The previous Instagram report source still has spend records.");
+      }
+      const savedDays = source?.isActive ? instagramSpendEmailDay.array().parse(mapping.days) : [];
       const merged = mergeInstagramSpendEmailDays(savedDays, days);
       updatedDays = merged.updated.length;
       totalSpend = merged.totalCents / 100;
@@ -3099,12 +3107,14 @@ export class DatabaseStorage implements IStorage {
       const mappingConfig = JSON.stringify({
         importMethod: INSTAGRAM_SPEND_EMAIL_METHOD, platform: "instagram", platformContext: "ga4", currency, timeZone,
         ownerId, metaCampaignName, metaCampaignId, days: merged.allDays,
+        ...(reportInput === "link" ? { reportInput } : {}),
       });
       if (source) {
-        await tx.update(spendSources).set({ mappingConfig }).where(and(eq(spendSources.id, sourceId), eq(spendSources.campaignId, campaignId)));
+        await tx.update(spendSources).set({ mappingConfig, ...(restoreReportSource ? { currency, isActive: true } : {}) })
+          .where(and(eq(spendSources.id, sourceId), eq(spendSources.campaignId, campaignId)));
       } else {
         await tx.insert(spendSources).values({ id: sourceId, campaignId, sourceType: "csv", platformContext: "ga4",
-          displayName: "Instagram (email)", currency, mappingConfig, isActive: true });
+          displayName: reportInput === "link" ? "Instagram (Meta report)" : "Instagram (email)", currency, mappingConfig, isActive: true });
       }
       const savedByDate = new Map(savedDays.map(day => [day.date, day.cents]));
       const changed = merged.updated.filter(day => savedByDate.get(day.date) !== day.cents);

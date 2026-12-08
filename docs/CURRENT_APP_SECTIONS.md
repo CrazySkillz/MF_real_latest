@@ -391,6 +391,11 @@ The source appears in GA4 Spend Sources as `Instagram (email)`. It cannot coexis
 the Instagram API spend source for the same campaign. Removing it stops subsequent deliveries.
 Incoming reports save dated spend for the next regular publication without starting a GA4 fetch.
 
+Campaign owners can also use **Total Spend → Add spend source → Instagram**
+to paste a direct Meta CSV download link and click **Import Meta report**.
+This saves an `Instagram (Meta report)` source for the next regular publication.
+Use **Import Meta report** again for a later email. The link is used for the download and is not stored.
+
 These routes should receive platform-specific onboarding only after their
 connection entry points and Campaign Overview visibility are intentionally
 enabled and revalidated.

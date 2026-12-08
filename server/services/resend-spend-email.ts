@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { InstagramSpendEmailError, type InstagramSpendEmailBinding } from "../utils/instagram-spend-email";
+import { readSpendReportBytes } from "./meta-spend-report";
 
 const signatureToleranceMs = 5 * 60_000;
 const maxAttachmentBytes = 10 * 1024 * 1024;
@@ -37,22 +38,6 @@ function mailbox(value: string) {
   return (value.match(/<([^<>]+)>\s*$/)?.[1] ?? value).trim().toLowerCase();
 }
 
-async function readResponse(url: string, limit: number, signal: AbortSignal, headers?: HeadersInit): Promise<Buffer> {
-  const response = await fetch(url, { signal, redirect: "error", headers });
-  if (!response.ok || !response.body || Number(response.headers.get("content-length")) > limit) {
-    await response.body?.cancel();
-    throw new Error("Resend response is unavailable or too large.");
-  }
-  const chunks: Buffer[] = [];
-  let length = 0;
-  for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
-    length += chunk.length;
-    if (length > limit) throw new Error("Resend response is too large.");
-    chunks.push(Buffer.from(chunk));
-  }
-  return Buffer.concat(chunks, length);
-}
-
 export async function readResendSpendEmail(body: Buffer, binding: Pick<InstagramSpendEmailBinding, "recipient" | "sender">, apiKey: string) {
   const event = eventEnvelope.parse(JSON.parse(body.toString("utf8")));
   if (event.type !== "email.received") return null;
@@ -63,7 +48,7 @@ export async function readResendSpendEmail(body: Buffer, binding: Pick<Instagram
   const headers = { Authorization: `Bearer ${apiKey}` };
   const signal = AbortSignal.timeout(12_000);
   try {
-    const email = receivedEmail.parse(JSON.parse((await readResponse(`${emailUrl}?html_format=cid`, 2 * 1024 * 1024, signal, headers)).toString("utf8")));
+    const email = receivedEmail.parse(JSON.parse((await readSpendReportBytes(`${emailUrl}?html_format=cid`, 2 * 1024 * 1024, signal, headers)).toString("utf8")));
     if (email.id !== emailId || mailbox(email.from) !== binding.sender || email.authentication?.dkim !== "pass" ||
         !email.to.some(address => mailbox(address) === binding.recipient)) {
       throw new InstagramSpendEmailError(403, "Email sender or recipient is not authorized.");
@@ -82,13 +67,13 @@ export async function readResendSpendEmail(body: Buffer, binding: Pick<Instagram
       throw new InstagramSpendEmailError(422, "Attach one Meta Ads Reporting CSV, with daily Instagram spend rows.");
     }
     const file = files[0];
-    const attachment = attachmentDownload.parse(JSON.parse((await readResponse(`${emailUrl}/attachments/${file.id}`, 64 * 1024, signal, headers)).toString("utf8")));
+    const attachment = attachmentDownload.parse(JSON.parse((await readSpendReportBytes(`${emailUrl}/attachments/${file.id}`, 64 * 1024, signal, headers)).toString("utf8")));
     const download = new URL(attachment.download_url);
     if (attachment.id !== file.id || attachment.size !== file.size || attachment.filename !== file.filename ||
         download.origin !== "https://cdn.resend.app" || download.username || download.password) {
       throw new Error("Resend attachment metadata is invalid.");
     }
-    const csv = await readResponse(download.href, file.size, signal);
+    const csv = await readSpendReportBytes(download.href, file.size, signal);
     if (csv.length !== file.size) throw new Error("Resend attachment size does not match.");
     return { csv, reportedAt };
   } catch (error) {

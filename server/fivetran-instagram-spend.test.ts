@@ -74,6 +74,36 @@ describe('Instagram spend through Fivetran', () => {
     expect(JSON.parse(fetch.mock.calls[3][1].body)).toEqual({ paused: false, run_setup_tests: false });
   });
 
+  it('enables only discovered spend fields and requests one re-sync of the two tables', async () => {
+    const settings = { schema_change_handling: 'BLOCK_ALL', schemas: { [schema]: { name_in_destination: schema, enabled: true, tables: {
+      ads: { name_in_destination: 'account_history', enabled: true, supports_columns_config: true },
+      ig: { name_in_destination: 'instagram_daily_spend', enabled: true, supports_columns_config: true },
+      other: { name_in_destination: 'unrelated_report', enabled: false, supports_columns_config: true },
+    } } } };
+    const enabled = { enabled: true };
+    const disabled = { enabled: false, enabled_patch_settings: { allowed: true } };
+    const fetch = vi.fn().mockResolvedValueOnce(response(remote({ succeeded_at: null }))).mockResolvedValueOnce(response(settings))
+      .mockResolvedValueOnce(response({ columns: { name: enabled, currency: disabled, timezone_name: disabled, balance: disabled } }))
+      .mockResolvedValueOnce(response({ columns: { account_id: enabled, account_currency: enabled, campaign_name: disabled, spend: disabled } }))
+      .mockResolvedValueOnce(response(settings)).mockResolvedValueOnce(response({}));
+    vi.stubGlobal('fetch', fetch);
+    await activateFivetranInstagram(scope, true);
+    expect(JSON.parse(fetch.mock.calls[4][1].body)).toEqual({ schemas: { [schema]: { tables: {
+      ads: { columns: { currency: enabled, timezone_name: enabled } },
+      ig: { columns: { campaign_name: enabled, spend: enabled } },
+    } } } });
+    expect(fetch.mock.calls[5][0]).toMatch(/\/resync$/);
+    expect(JSON.parse(fetch.mock.calls[5][1].body)).toEqual({});
+    expect(fetch.mock.calls).toHaveLength(6);
+  });
+
+  it('leaves configured spend fields alone when the campaign already has a saved source', async () => {
+    const fetch = vi.fn().mockResolvedValue(response(remote()));
+    vi.stubGlobal('fetch', fetch);
+    await activateFivetranInstagram(scope);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
   it('fails closed if the provider reports historical sync or the account scope changes', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response(remote({ status: { setup_state: 'connected',
       sync_state: 'rescheduled', is_historical_sync: true } }))));
@@ -108,6 +138,8 @@ describe('Instagram spend through Fivetran', () => {
     query.mockResolvedValueOnce({}).mockRejectedValueOnce({ code: '42P01' }).mockResolvedValueOnce({});
     await expect(getFivetranInstagramPreview(scope, region)).resolves.toMatchObject({ historyLoading: true, campaigns: [] });
     expect(query.mock.calls[2][0]).toBe('ROLLBACK');
+    query.mockResolvedValueOnce({}).mockRejectedValueOnce({ code: '42703' }).mockResolvedValueOnce({});
+    await expect(getFivetranInstagramPreview(scope, region)).resolves.toMatchObject({ historyLoading: true, campaigns: [] });
 
     query.mockResolvedValueOnce({}).mockResolvedValueOnce({ rows: [{ currency: 'USD', timezone_name: 'Europe/London' }] })
       .mockResolvedValueOnce({ rows: facts }).mockResolvedValueOnce({});

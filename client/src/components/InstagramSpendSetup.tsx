@@ -54,6 +54,8 @@ export function InstagramSpendSetup({ campaignId, sourceId, initialMappingConfig
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
   const [reportLink, setReportLink] = useState('');
+  const [choosingMetaAccount, setChoosingMetaAccount] = useState(false);
+  const [metaAccountId, setMetaAccountId] = useState('');
   const generation = useRef(0);
   const popupCleanup = useRef<() => void>(() => {});
   const base = `/api/campaigns/${campaignId}/ga4/instagram-spend`;
@@ -71,6 +73,8 @@ export function InstagramSpendSetup({ campaignId, sourceId, initialMappingConfig
   const hideConnectionControls = isEditing && !status;
   const connected = status?.connected ?? Boolean(isEditing && savedMapping?.adAccountName);
   const existingId = sourceId || status?.source?.id;
+  const usesFivetran = status?.provider === 'fivetran';
+  const canStartFivetran = status?.fivetranAvailable && !status?.conflict && (usesFivetran || (!isEditing && !connected));
   const sourceVersion = existingId ? { sourceId: existingId, expectedSourceMappingConfig: status?.source?.mappingConfig } : {};
   async function request(url: string, body?: any, headers?: Record<string, string>, method?: string) {
     const id = generation.current;
@@ -135,6 +139,43 @@ export function InstagramSpendSetup({ campaignId, sourceId, initialMappingConfig
       } catch (e) { popup.close(); throw e; }
     });
   }
+  async function checkFivetranCampaigns() {
+    await loadStatus();
+    await request(`${base}/fivetran/activate`, {});
+    await loadPreview();
+  }
+  function connectFivetran() {
+    popupCleanup.current();
+    const popup = window.open('about:blank', 'instagram-spend-oauth', 'width=680,height=760');
+    if (!popup) { setError('Allow popups to connect Instagram through Meta.'); return; }
+    popupCleanup.current = () => { if (!popup.closed) popup.close(); };
+    void run(async () => {
+      try {
+        const accountId = usesFivetran ? status.accountId : metaAccountId.trim();
+        const data = await request(`${base}/fivetran/connect`, { accountId });
+        const url = new URL(data.authUrl);
+        if (url.origin !== 'https://fivetran.com' || url.pathname !== '/connect-card/setup') throw new Error('Meta authorization is unavailable.');
+        await loadStatus();
+        setChoosingMetaAccount(false);
+        const receive = (event: MessageEvent) => {
+          if (event.origin !== window.location.origin || event.source !== popup || event.data?.type !== 'mimo_fivetran_complete') return;
+          popupCleanup.current();
+          void run(checkFivetranCampaigns);
+        };
+        window.addEventListener('message', receive);
+        const timer = window.setInterval(() => { if (popup.closed) popupCleanup.current(); }, 500);
+        popupCleanup.current = () => {
+          window.removeEventListener('message', receive);
+          window.clearInterval(timer);
+          if (!popup.closed) popup.close();
+        };
+        popup.location.href = url.href;
+      } catch (error) {
+        popupCleanup.current();
+        throw error;
+      }
+    });
+  }
   const money = (amount: number) => new Intl.NumberFormat(undefined, { style: 'currency', currency: details?.currency || 'EUR' }).format(amount);
   return <div className="space-y-5">
     <p>Connect through Meta to import spend from Instagram ads only. Choose the ad account and campaigns to include.</p>
@@ -157,15 +198,25 @@ export function InstagramSpendSetup({ campaignId, sourceId, initialMappingConfig
       <p>No eligible Meta ad accounts were authorized.</p>
       <Button variant="outline" disabled={busy} onClick={connect}>{isEditing ? 'Reconnect/Change account' : 'Reconnect'}</Button>
     </div> : <div className="flex min-h-10 items-center gap-3 flex-wrap" style={hideConnectionControls ? { visibility: 'hidden' } : undefined}>
-      {connected && <span>Connected: {status?.accountName || savedMapping?.adAccountName}</span>}
-      {connected && <AlertDialog><AlertDialogTrigger asChild><Button variant="outline" disabled={busy}>Disconnect</Button></AlertDialogTrigger>
+      {connected && <span>Connected: {status?.accountName || savedMapping?.adAccountName || status?.accountId}</span>}
+      {(connected || usesFivetran) && <AlertDialog><AlertDialogTrigger asChild><Button variant="outline" disabled={busy}>Disconnect</Button></AlertDialogTrigger>
         <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Disconnect Instagram spend?</AlertDialogTitle><AlertDialogDescription>This removes this campaign’s Instagram spend source, imported spend rows and spend connection. Other sources are preserved.</AlertDialogDescription></AlertDialogHeader>
           <AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction onClick={() => void run(async () => { await request(base, undefined, undefined, 'DELETE'); onSaved(); })}>Disconnect</AlertDialogAction></AlertDialogFooter>
         </AlertDialogContent></AlertDialog>}
-      <Button variant={connected ? 'outline' : 'default'} disabled={busy || !status} onClick={connect}>{isEditing ? 'Reconnect/Change account' : connected ? 'Reconnect / Change account' : 'Connect Instagram'}</Button>
-      {status?.connected && !isEditing && <Button disabled={busy} onClick={() => void run(loadPreview)}>{preview ? 'Reload campaigns' : 'Load campaigns'}</Button>}
+      {canStartFivetran && <Button variant={usesFivetran ? 'outline' : 'default'} disabled={busy}
+        onClick={usesFivetran ? connectFivetran : () => setChoosingMetaAccount(true)}>{usesFivetran ? 'Reconnect Meta' : 'Connect Meta'}</Button>}
+      {!usesFivetran && <Button variant={connected || canStartFivetran ? 'outline' : 'default'} disabled={busy || !status} onClick={connect}>{isEditing ? 'Reconnect/Change account' : connected ? 'Reconnect / Change account' : 'Connect Instagram'}</Button>}
+      {(status?.connected || usesFivetran) && !isEditing && <Button disabled={busy} onClick={() => void run(usesFivetran ? checkFivetranCampaigns : loadPreview)}>{preview ? 'Reload campaigns' : 'Load campaigns'}</Button>}
     </div>}
-    {status && !status.conflict && !pending && !isEditing && <form className="space-y-3 border-t pt-4" onSubmit={event => {
+    {choosingMetaAccount && canStartFivetran && !usesFivetran && <form className="space-y-3" onSubmit={event => { event.preventDefault(); connectFivetran(); }}>
+      <Label htmlFor="fivetran-meta-ad-account">Meta ad account ID</Label>
+      <p className="text-sm text-muted-foreground" id="fivetran-meta-ad-account-help">Copy the number beside your ad account name in Meta Ads Manager.</p>
+      <Input id="fivetran-meta-ad-account" inputMode="numeric" aria-describedby="fivetran-meta-ad-account-help" required maxLength={32}
+        value={metaAccountId} onChange={event => setMetaAccountId(event.target.value)} disabled={busy} />
+      <Button type="submit" disabled={busy || !/^\d{1,32}$/.test(metaAccountId.trim())}>Continue to Meta</Button>
+    </form>}
+    {usesFivetran && !isEditing && !details && <p className="text-sm text-muted-foreground">After authorizing in Meta, the first sync can take a while. Use Load campaigns to check when your campaigns are ready.</p>}
+    {status && !status.conflict && !pending && !isEditing && !usesFivetran && !choosingMetaAccount && <form className="space-y-3 border-t pt-4" onSubmit={event => {
       event.preventDefault();
       if (busy || !reportLink.trim()) return;
       void run(async () => {

@@ -521,6 +521,7 @@ export const instagramConnections = pgTable("instagram_connections", {
   refreshToken: text("refresh_token"),
   encryptedTokens: jsonb("encrypted_tokens"),
   method: text("method").notNull(),
+  fivetranConnectionId: text("fivetran_connection_id"),
   selectedCampaignIds: text("selected_campaign_ids"),
   campaignUtmMap: text("campaign_utm_map"),
   publisherPlatformFilter: text("publisher_platform_filter").notNull().default("instagram"),

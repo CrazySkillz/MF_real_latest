@@ -178,7 +178,7 @@ export function InstagramSpendSetup({ campaignId, sourceId, initialMappingConfig
       });
     }}>
       <Label htmlFor="instagram-report-link">Meta report link</Label>
-      <p className="text-sm text-muted-foreground" id="instagram-report-link-help">Copy the Download report link from your scheduled Meta email.</p>
+      <p className="text-sm text-muted-foreground" id="instagram-report-link-help">Copy the Download CSV link from your scheduled Meta email.</p>
       <Input id="instagram-report-link" type="url" aria-describedby="instagram-report-link-help" autoComplete="off"
         spellCheck={false} required maxLength={8192} value={reportLink} onChange={event => setReportLink(event.target.value)} disabled={busy} />
       <Button type="submit" variant="outline" disabled={busy || !reportLink.trim()}>Import Meta report</Button>

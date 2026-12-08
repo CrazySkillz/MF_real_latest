@@ -392,7 +392,7 @@ the Instagram API spend source for the same campaign. Removing it stops subseque
 Incoming reports save dated spend for the next regular publication without starting a GA4 fetch.
 
 Campaign owners can also use **Total Spend → Add spend source → Instagram**
-to paste a direct Meta CSV download link and click **Import Meta report**.
+to paste the **Download CSV** link from Meta's email and click **Import Meta report**. Links wrapped by GMX are also accepted.
 This saves an `Instagram (Meta report)` source for the next regular publication.
 Use **Import Meta report** again for a later email. The link is used for the download and is not stored.
 

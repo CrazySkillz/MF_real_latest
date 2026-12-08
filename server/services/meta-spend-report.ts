@@ -17,16 +17,24 @@ export async function readSpendReportBytes(url: string, limit: number, signal: A
 }
 
 export async function downloadMetaSpendReport(link: string): Promise<Buffer> {
+  const invalidLink = new InstagramSpendEmailError(422, "Paste the Download CSV link from your scheduled Meta email.");
   let url: URL;
-  try { url = new URL(link); }
-  catch { throw new InstagramSpendEmailError(422, "Paste the Download report link from your Meta email."); }
-  if (url.origin !== "https://www.facebook.com" || url.username || url.password || url.hash ||
-      !/^\/ads\/ads_insights\/export_report\/?$/.test(url.pathname)) {
-    throw new InstagramSpendEmailError(422, "Paste the direct Facebook Download report link.");
-  }
+  try {
+    url = new URL(link);
+    if (url.username || url.password || url.hash) throw invalidLink;
+    if (url.origin === "https://deref-gmx.com" && url.pathname === "/r/" && url.search.startsWith("?to=")) {
+      // GMX can embed the destination with its query string intact or URL-encode it.
+      const destination = url.search.slice("?to=".length);
+      url = new URL(destination.startsWith("https://") ? destination : url.searchParams.get("to") ?? "");
+    }
+  } catch { throw invalidLink; }
+  if (url.origin !== "https://www.facebook.com" || url.username || url.password || url.hash) throw invalidLink;
+  const scheduledCsv = /^\/ads\/report_builder\/past_report\/download_report\/?$/.test(url.pathname) &&
+    /^\d+$/.test(url.searchParams.get("report_run_id") ?? "") && url.searchParams.get("export_format") === "csv";
+  if (!scheduledCsv && !/^\/ads\/ads_insights\/export_report\/?$/.test(url.pathname)) throw invalidLink;
   try {
     return await readSpendReportBytes(url.href, 10 * 1024 * 1024, AbortSignal.timeout(12_000));
   } catch {
-    throw new InstagramSpendEmailError(422, "Meta could not provide the CSV. Try the Download report link from your latest report.");
+    throw new InstagramSpendEmailError(422, "Meta could not provide the CSV. Try the Download CSV link from your latest report.");
   }
 }

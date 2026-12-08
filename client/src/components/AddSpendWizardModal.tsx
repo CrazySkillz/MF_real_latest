@@ -67,6 +67,9 @@ const isCsvDateLikeValue = (value: unknown) => {
 const isCsvDateLikeHeader = (header: string) =>
   /(^|[_\s-])(date|day|timestamp)($|[_\s-])/i.test(header.trim());
 
+const isRegularCsvSpendSource = (source: any) => source?.isActive !== false &&
+  String(source?.sourceType || "").toLowerCase() === "csv" && !String(source?.id || "").startsWith("instagram-email-");
+
 const isGoogleAdsSpendSource = (source: any) => {
   if (source?.isActive === false || String(source?.sourceType || "").toLowerCase() !== "ad_platforms") return false;
   if (String(source?.displayName || "").trim() === "Google Ads") return true;
@@ -478,7 +481,7 @@ export function AddSpendWizardModal(props: {
         if (!resp.ok || json?.success !== true) return;
         const sources = Array.isArray(json?.sources) ? json.sources : [];
         setHasGoogleSheetsSpendSource(sources.some((source: any) => source?.isActive !== false && String(source?.sourceType || "").toLowerCase() === "google_sheets"));
-        setActiveCsvSpendSources(sources.filter((source: any) => source?.isActive !== false && String(source?.sourceType || "").toLowerCase() === "csv"));
+        setActiveCsvSpendSources(sources.filter(isRegularCsvSpendSource));
         setActiveGoogleAdsSpendSources(sources.filter(isGoogleAdsSpendSource));
       } catch {
         // Keep the existing chooser stable when source or connection status is unavailable.
@@ -982,7 +985,7 @@ export function AddSpendWizardModal(props: {
       const currentResp = await fetch(`/api/campaigns/${props.campaignId}/spend-sources${contextQuery}`, { credentials: "include", cache: "no-store" });
       const currentJson = await currentResp.json().catch(() => null);
       if (!currentResp.ok || currentJson?.success !== true || !Array.isArray(currentJson?.sources)) throw new Error("Spend sources are unavailable. Refresh and try again.");
-      const currentCsvSources = currentJson.sources.filter((source: any) => source?.isActive !== false && String(source?.sourceType || "").toLowerCase() === "csv");
+      const currentCsvSources = currentJson.sources.filter(isRegularCsvSpendSource);
       if (currentCsvSources.length !== 1 || String(currentCsvSources[0]?.id || "").trim() !== sourceId) throw new Error("CSV sources changed. Open Spend Sources and choose the exact file to remove.");
       const resp = await fetch(`/api/campaigns/${props.campaignId}/spend-sources/${encodeURIComponent(sourceId)}${contextQuery}`, { method: "DELETE", credentials: "include" });
       const json = await resp.json().catch(() => null);
@@ -1773,7 +1776,7 @@ export function AddSpendWizardModal(props: {
               <div className="grid grid-cols-1 gap-4">
                 {props.platformContext === 'ga4' && <Card className="cursor-pointer hover:border-blue-500 transition-colors" onClick={() => setStep('instagram')}>
                   <CardHeader><CardTitle className="text-lg flex items-center gap-2"><Instagram className="w-4 h-4" />Instagram</CardTitle>
-                    <CardDescription>Connect through Meta to import Instagram ad spend.</CardDescription></CardHeader>
+                    <CardDescription>Connect through Meta or import a scheduled Meta report.</CardDescription></CardHeader>
                 </Card>}
                 <Card
                   className={`${activeGoogleAdsSpendSources.length > 0

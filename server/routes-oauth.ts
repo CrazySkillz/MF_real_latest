@@ -28,7 +28,8 @@ import { buildGoogleAdsOAuthAuthorization, resolveGoogleAdsOAuthAuthorization } 
 import { buildGA4GoogleAdsSpendMaterialization } from './ga4-google-ads-spend';
 import multer from "multer";
 import { aggregateCsvRevenueRows, aggregateCsvSpendRows, findInvalidGa4CsvRevenueAmountRows, findInvalidGa4CsvRevenueDateRows, isSupportedGa4CsvRevenueAmount, isSupportedGa4CsvRevenueDate, GA4_CSV_MAX_REVENUE_TOTAL, normalizeFinancialSourceDateKey, parseCsvText } from "./utils/csv";
-import { INSTAGRAM_SPEND_EMAIL_PATH, INSTAGRAM_SPEND_EMAIL_SOURCE_PREFIX, InstagramSpendEmailError, instagramSpendEmailBinding, instagramSpendEmailRouting, readInstagramSpendEmailReport } from "./utils/instagram-spend-email";
+import { INSTAGRAM_SPEND_EMAIL_PATH, INSTAGRAM_SPEND_EMAIL_SOURCE_PREFIX, InstagramSpendEmailError, instagramSpendEmailBinding, instagramSpendEmailRouting, instagramSpendReportBinding, readInstagramSpendEmailReport } from "./utils/instagram-spend-email";
+import { downloadMetaSpendReport } from "./services/meta-spend-report";
 import { readResendSpendEmail, verifyResendSpendWebhook } from "./services/resend-spend-email";
 import { inspectGa4CsvRevenueDamage } from "./utils/csv-revenue-damage-inventory";
 import { findHubspotConnectionSourceMappingMismatches, inspectGa4HubspotRevenueDamage } from "./utils/hubspot-revenue-damage-inventory";
@@ -24373,6 +24374,45 @@ export async function registerRoutes(app: Express): Promise<Server> {
         source: sources[0] ? { id: sources[0].id, mappingConfig: sources[0].mappingConfig } : null,
         conflict: !!connection && !connection.spendOnly });
     } catch { res.status(503).json({ error: 'Instagram connection status is unavailable. Try again.' }); }
+  });
+
+  app.post('/api/campaigns/:id/ga4/instagram-spend/import-report', importRateLimiter, async (req, res) => {
+    try {
+      const ownerId = getActorId(req);
+      if (!ownerId) return res.status(401).json({ error: "Sign in to import Instagram spend." });
+      const campaign = await ensureCampaignAccess(req, res, req.params.id);
+      if (!campaign) return;
+      if (campaign.ownerId !== ownerId || campaign.status !== "active") {
+        return res.status(409).json({ error: "Open an active campaign you own to import the Meta report." });
+      }
+      const { link } = z.object({ link: z.string().trim().min(1).max(8192) }).strict().parse(req.body);
+      const source = await storage.getSpendSource(campaign.id, `${INSTAGRAM_SPEND_EMAIL_SOURCE_PREFIX}${campaign.id}`, "ga4");
+      const selection = instagramSpendReportBinding.pick({ metaCampaignName: true, metaCampaignId: true }).extend({ reportInput: z.literal("link").optional() });
+      const previous = source ? selection.parse(JSON.parse(source.mappingConfig || "")) : undefined;
+      if (previous && previous.reportInput !== "link") {
+        return res.status(409).json({ error: "This campaign already has an Instagram email report source." });
+      }
+      const scope = {
+        campaignId: campaign.id, ownerId, currency: campaign.currency,
+        timeZone: campaign.reportingTimeZone ?? "UTC", metaCampaignName: previous?.metaCampaignName, metaCampaignId: previous?.metaCampaignId,
+      };
+      const importedAt = Date.now();
+      const csv = await downloadMetaSpendReport(link);
+      const { days, ...selectedCampaign } = readInstagramSpendEmailReport(csv, scope, importedAt);
+      const binding = instagramSpendReportBinding.parse({ ...scope, ...selectedCampaign });
+      const saved = await storage.importInstagramSpendEmail(binding, days, "link");
+      res.json({ success: true, ...saved, currency: binding.currency });
+    } catch (error: any) {
+      if (error instanceof InstagramSpendEmailError) return res.status(error.status).json({ error: error.message });
+      if (error?.message === "GA4_REFRESH_PUBLICATION_BUSY") {
+        return res.status(503).json({ error: "Campaign publication is in progress. Try importing the report again shortly." });
+      }
+      if (error instanceof SyntaxError || error instanceof z.ZodError ||
+          ["CSV_MALFORMED", "CSV_TOO_LARGE", "ERR_ENCODING_INVALID_ENCODED_DATA"].includes(error?.code)) {
+        return res.status(422).json({ error: "Use a Meta CSV report with one Instagram spend row per day." });
+      }
+      res.status(500).json({ error: "Instagram spend could not be saved." });
+    }
   });
 
   const instagramSpendAccountChangeSchema = z.object({

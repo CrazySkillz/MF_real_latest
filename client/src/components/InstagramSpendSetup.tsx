@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
+import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { getFinancialImportRequestId, completeFinancialImportRequest } from '@/lib/utils';
+import { useToast } from '@/hooks/use-toast';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@/components/ui/alert-dialog';
 
 type Preview = { campaigns: Array<{ id: string; name: string; spend: number }>; currency: string; timeZone: string; startDate: string; endDate: string };
@@ -42,6 +44,7 @@ export function InstagramSpendSetup({ campaignId, sourceId, initialMappingConfig
   initialMappingConfig?: string | null;
   onSaved: () => void;
 }) {
+  const { toast } = useToast();
   const [status, setStatus] = useState<any>(null);
   const [loadedPreview, setPreview] = useState<(Preview & { accountChange?: AccountChange }) | null>(null);
   const [savedMapping, setSavedMapping] = useState(() => readSavedMapping(initialMappingConfig));
@@ -50,6 +53,7 @@ export function InstagramSpendSetup({ campaignId, sourceId, initialMappingConfig
   const [accountId, setAccountId] = useState('');
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
+  const [reportLink, setReportLink] = useState('');
   const generation = useRef(0);
   const popupCleanup = useRef<() => void>(() => {});
   const base = `/api/campaigns/${campaignId}/ga4/instagram-spend`;
@@ -161,6 +165,24 @@ export function InstagramSpendSetup({ campaignId, sourceId, initialMappingConfig
       <Button variant={connected ? 'outline' : 'default'} disabled={busy || !status} onClick={connect}>{isEditing ? 'Reconnect/Change account' : connected ? 'Reconnect / Change account' : 'Connect Instagram'}</Button>
       {status?.connected && !isEditing && <Button disabled={busy} onClick={() => void run(loadPreview)}>{preview ? 'Reload campaigns' : 'Load campaigns'}</Button>}
     </div>}
+    {status && !status.conflict && !pending && !isEditing && <form className="space-y-3 border-t pt-4" onSubmit={event => {
+      event.preventDefault();
+      if (busy || !reportLink.trim()) return;
+      void run(async () => {
+        const result = await request(`${base}/import-report`, { link: reportLink.trim() });
+        if (result.success !== true) throw new Error('Instagram spend could not be saved.');
+        const total = new Intl.NumberFormat(undefined, { style: 'currency', currency: result.currency }).format(result.totalSpend);
+        toast({ title: 'Instagram spend saved', description: `${total} will appear in Total Spend after the next scheduled refresh.` });
+        setReportLink('');
+        onSaved();
+      });
+    }}>
+      <Label htmlFor="instagram-report-link">Meta report link</Label>
+      <p className="text-sm text-muted-foreground" id="instagram-report-link-help">Copy the Download report link from your scheduled Meta email.</p>
+      <Input id="instagram-report-link" type="url" aria-describedby="instagram-report-link-help" autoComplete="off"
+        spellCheck={false} required maxLength={8192} value={reportLink} onChange={event => setReportLink(event.target.value)} disabled={busy} />
+      <Button type="submit" variant="outline" disabled={busy || !reportLink.trim()}>Import Meta report</Button>
+    </form>}
     {details && <div className="space-y-3">
       <p className="text-sm text-muted-foreground">Instagram spend: {details.startDate} – {details.endDate} ({details.timeZone})</p>
       <p className="text-sm">Select the campaigns that belong to this campaign. Do not import the same spend again from another source.</p>

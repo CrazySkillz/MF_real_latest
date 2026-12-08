@@ -5,6 +5,8 @@ import ts from 'typescript';
 import { z } from 'zod';
 import { assertGA4InsightsFinancialCurrencyScope } from '../shared/ga4-insights';
 import { decryptString, encryptString } from './utils/tokenVault';
+import { downloadMetaSpendReport } from './services/meta-spend-report';
+import { INSTAGRAM_SPEND_EMAIL_SOURCE_PREFIX, InstagramSpendEmailError, instagramSpendReportBinding, readInstagramSpendEmailReport } from './utils/instagram-spend-email';
 
 const input = { adAccountId: '123', startDate: '2026-11-01', endDate: '2026-11-02', currency: 'EUR', timeZone: 'Europe/London', selectedCampaignIds: ['11'] };
 const fact = (extra: any = {}) => ({ campaign_id: '11', campaign_name: 'Coffee', account_currency: 'EUR', publisher_platform: 'instagram', date_start: '2026-11-01', date_stop: '2026-11-01', spend: '12.30', ...extra });
@@ -81,18 +83,21 @@ describe('Instagram spend provider scope', () => {
 const routes = readFileSync('server/routes-oauth.ts', 'utf8');
 const section = routes.slice(routes.indexOf("  app.get('/api/campaigns/:id/ga4/instagram-spend'"), routes.indexOf('  app.get("/api/instagram/:campaignId/connection"'));
 function routeFixture() {
-  const handlers: Record<string, any> = {}, campaign = { id: 'campaign-a', ownerId: 'owner-a', currency: 'EUR', reportingTimeZone: 'Europe/London' };
+  const handlers: Record<string, any> = {}, campaign = { id: 'campaign-a', ownerId: 'owner-a', currency: 'EUR', reportingTimeZone: 'Europe/London', status: 'active' };
   const connection = { id: 'connection-a', campaignId: campaign.id, spendOnly: true, method: 'oauth', accessToken: 'secret', sourceContractVersion: 'ga4_instagram_spend_v1', publisherPlatformFilter: 'instagram', adAccountId: '123', expiresAt: new Date('2030-01-01') };
   const storage: any = { getInstagramConnection: vi.fn(async () => connection), getGA4Connections: vi.fn(async () => [{ isActive: true, propertyId: '123', importStartDate: '2025-11-03' }]),
-    getSpendSources: vi.fn(async () => []), getSpendSource: vi.fn(async () => null), replaceSpendSourceWithRecords: vi.fn(async () => ({ id: 'source-a' })), writeWithGA4RefreshOwnership: vi.fn(), disconnectInstagramSpend: vi.fn(), saveInstagramSpendConnection: vi.fn() };
+    getSpendSources: vi.fn(async () => []), getSpendSource: vi.fn(async () => null), replaceSpendSourceWithRecords: vi.fn(async () => ({ id: 'source-a' })), writeWithGA4RefreshOwnership: vi.fn(), disconnectInstagramSpend: vi.fn(), saveInstagramSpendConnection: vi.fn(),
+    importInstagramSpendEmail: vi.fn(async () => ({ sourceId: 'source-a', totalSpend: 1.92, updatedDays: 2 })) };
   const report = { amount: 12.3, currency: 'EUR', timeZone: 'Europe/London', startDate: '2025-11-03', endDate: '2026-11-02', campaigns: [{ id: '11', name: 'Coffee', spend: 12.3 }], records: [{ date: '2026-11-01', spend: '12.30', currency: 'EUR' }] };
   const provider = vi.fn(async (_input: Parameters<MetaGraphAPIClient['getInstagramSpendReport']>[0]) => report), recalc = vi.fn(), recompute = vi.fn();
   const pending = { purpose: 'ga4_instagram_spend', campaignId: campaign.id, actorId: 'owner-a', validUntil: Date.now() + 600000, expiresAt: Date.now() + 600000, accessToken: 'secret', accounts: [{ id: '123' }] };
   const account = vi.fn(async () => ({ id: 'act_123', name: 'Coffee ads', account_status: 1, currency: 'EUR' }));
   const access = vi.fn(async () => campaign), metadata = vi.fn(() => ({}));
   const app = Object.fromEntries(['get', 'post', 'delete'].map(method => [method, (url: string, ...callbacks: any[]) => { handlers[`${method} ${url}`] = callbacks.at(-1); }]));
+  const getActorId = vi.fn(() => 'owner-a');
   const deps: any = { app, storage, z, ensureCampaignAccess: access, importRateLimiter: null, oauthRateLimiter: null, requireCampaignAccessParamId: null,
-    getInternalGA4RefreshWriteInput: metadata, getReportingDateWindow: () => ({ endDate: '2026-11-02' }), getActorId: () => 'owner-a',
+    getInternalGA4RefreshWriteInput: metadata, getReportingDateWindow: () => ({ endDate: '2026-11-02' }), getActorId,
+    downloadMetaSpendReport, INSTAGRAM_SPEND_EMAIL_SOURCE_PREFIX, InstagramSpendEmailError, instagramSpendReportBinding, readInstagramSpendEmailReport,
     prepareGa4FinancialImport: vi.fn(async () => false), replayGa4FinancialImport: vi.fn(async () => false), recalcCampaignSpend: recalc, recomputeGA4SpendBeforeResponse: recompute,
     decryptString, require: () => ({ MetaGraphAPIClient: class { getInstagramSpendReport = provider; getInstagramSpendAccount = account; } }) };
   new Function(...Object.keys(deps), ts.transpileModule(section, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText)(...Object.values(deps));
@@ -101,8 +106,63 @@ function routeFixture() {
     await handlers[`${method} /api/campaigns/:id/ga4/instagram-spend${path}`]({ params: { id: campaign.id }, body, headers: {} }, res); return res;
   }
   const authorize = () => encryptString(JSON.stringify(pending));
-  return { handlers, storage, provider, recalc, recompute, access, metadata, campaign, connection, report, invoke, pending, account, authorize };
+  return { handlers, storage, provider, recalc, recompute, access, metadata, campaign, connection, report, invoke, pending, account, authorize, getActorId };
 }
+
+describe('Meta report link import', () => {
+  const link = 'https://www.facebook.com/ads/ads_insights/export_report/?report_run_id=123&format=csv';
+  const path = process.env.INSTAGRAM_SPEND_EMAIL_TEST_CSV;
+  const csv = path ? readFileSync(path, 'utf8') : [
+    'Campaign name,Platform,Day,Amount spent (EUR)',
+    'CC_test – Instagram spend,Instagram,2026-12-03,1.50',
+    'CC_test – Instagram spend,Instagram,2026-12-04,0.42',
+  ].join('\n');
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('imports daily Instagram spend scoped to the signed-in owner without refreshing GA4', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-08T11:00:00Z'));
+    const fetch = vi.fn(async () => new Response(csv, { headers: { 'content-type': 'text/csv' } }));
+    vi.stubGlobal('fetch', fetch);
+    const f = routeFixture();
+    const response = await f.invoke('/import-report', { link });
+    expect(response.code).toBe(200);
+    expect(response.data).toMatchObject({ success: true, totalSpend: 1.92, currency: 'EUR' });
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(link, expect.objectContaining({ credentials: 'omit', redirect: 'error', headers: undefined }));
+    expect(f.storage.importInstagramSpendEmail).toHaveBeenCalledExactlyOnceWith({
+      campaignId: f.campaign.id, ownerId: f.campaign.ownerId, currency: 'EUR', timeZone: 'Europe/London',
+      metaCampaignName: 'CC_test – Instagram spend', metaCampaignId: undefined,
+    }, expect.arrayContaining([
+      expect.objectContaining({ date: '2026-12-03', cents: 150 }), expect.objectContaining({ date: '2026-12-04', cents: 42 }),
+    ]), 'link');
+    expect(f.recalc).not.toHaveBeenCalled();
+    expect(f.recompute).not.toHaveBeenCalled();
+  });
+
+  it('requires the campaign owner before accepting the report link', async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    const f = routeFixture();
+    f.getActorId.mockReturnValueOnce('');
+    expect((await f.invoke('/import-report', { link })).code).toBe(401);
+    f.getActorId.mockReturnValueOnce('other-owner');
+    expect((await f.invoke('/import-report', { link })).code).toBe(409);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(f.storage.importInstagramSpendEmail).not.toHaveBeenCalled();
+  });
+
+  it.each(['https://example.test/export', 'https://www.facebook.com/ads/reporting/'])('rejects a link outside the Meta export endpoint', async address => {
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    const f = routeFixture();
+    expect((await f.invoke('/import-report', { link: address })).code).toBe(422);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(f.storage.importInstagramSpendEmail).not.toHaveBeenCalled();
+  });
+});
 describe('Instagram spend lifecycle routes', () => {
   it('saves only the authorized account after checking provider account status and currency', async () => {
     const f = routeFixture(); expect((await f.invoke('/account', { accountId: '123', authorization: f.authorize() })).code).toBe(200);

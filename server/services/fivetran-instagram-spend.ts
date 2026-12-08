@@ -5,6 +5,10 @@ import { normalizeReportingTimeZone } from '../utils/reporting-timezone';
 
 const reportName = 'instagram_daily_spend';
 const accountName = 'account_history';
+const spendFields = {
+  [accountName]: ['name', 'currency', 'timezone_name'],
+  [reportName]: ['account_id', 'account_currency', 'campaign_name', 'spend'],
+};
 const identifier = (value: string) => encodeURIComponent(value);
 const accountIdFormat = /^\d{1,32}$/;
 const providerIdFormat = /^[\w-]{1,128}$/;
@@ -40,7 +44,7 @@ const remoteSchema = z.object({
   config: z.object({ sync_mode: z.literal('SpecificAccounts'), accounts: z.array(z.string()) }),
 });
 
-async function api(path: string, method = 'GET', body?: unknown) {
+async function api(path: string, method = 'GET', body?: unknown, timeoutMs = 10_000) {
   if (!process.env.FIVETRAN_API_KEY || !process.env.FIVETRAN_API_SECRET || !process.env.FIVETRAN_DESTINATION_GROUP_ID) {
     throw new FivetranInstagramError('Connect Meta is temporarily unavailable.', 503);
   }
@@ -48,7 +52,7 @@ async function api(path: string, method = 'GET', body?: unknown) {
   const response = await fetch(`https://api.fivetran.com/v1${path}`, {
     method, redirect: 'error',
     headers: { Authorization: `Basic ${credentials}`, Accept: 'application/json;version=2', 'Content-Type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(10_000),
+    body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs),
   });
   if (!response.ok) throw new FivetranInstagramError('The Meta connection could not be verified through Fivetran.', response.status === 404 ? 404 : 503);
   if (response.status === 204 || method === 'DELETE') return null;
@@ -112,14 +116,47 @@ export async function provisionFivetranInstagram(scope: FivetranInstagramScope, 
   return { connectionId: remote.id, authUrl: getCardUrl(created) };
 }
 
-export async function activateFivetranInstagram(scope: FivetranInstagramScope) {
+async function enableDiscoveredSpendFields(path: string, schemaName: string) {
+  const settings = await api(path + '/schemas');
+  const schemas = Object.entries(settings?.schemas ?? {}) as Array<[string, {
+    name_in_destination: string; enabled: boolean;
+    tables: Record<string, { name_in_destination: string; enabled: boolean; supports_columns_config: boolean }>;
+  }]>;
+  const schema = schemas.find(([, value]) => value.name_in_destination === schemaName && value.enabled);
+  if (!schema || settings.schema_change_handling !== 'BLOCK_ALL') return;
+
+  // Facebook Ads exposes column configuration after its first schema discovery.
+  const enabled = Object.entries(schema[1].tables).filter(([, table]) => table.enabled);
+  if (enabled.length !== 2 || Object.keys(spendFields).some(name => !enabled.some(([, table]) =>
+    table.name_in_destination === name && table.supports_columns_config))) return;
+
+  const tableChanges = await Promise.all(enabled.map(async ([key, table]) => {
+    const data = await api(`${path}/schemas/${identifier(schema[0])}/tables/${identifier(key)}/columns`);
+    const required = spendFields[table.name_in_destination as keyof typeof spendFields];
+    const missing = required.filter(name => data?.columns?.[name]?.enabled !== true);
+    if (missing.some(name => data?.columns?.[name]?.enabled_patch_settings?.allowed !== true)) return null;
+    return [key, { columns: Object.fromEntries(missing.map(name => [name, { enabled: true }])) }] as const;
+  }));
+  if (tableChanges.some(change => !change)) return;
+  const tables = Object.fromEntries(tableChanges.filter(change => change !== null)
+    .filter(([, table]) => Object.keys(table.columns).length > 0));
+  if (!Object.keys(tables).length) return;
+  await api(path + '/schemas', 'PATCH', { schemas: { [schema[0]]: { tables } } }, 45_000);
+  // Discovery can load row keys before these fields are enabled. Re-fetch those rows once.
+  await api(path + '/resync', 'POST', {}, 45_000);
+}
+
+export async function activateFivetranInstagram(scope: FivetranInstagramScope, discoverSpendFields = false) {
   const connection = await getRemote(scope);
   if (connection.status.setup_state !== 'connected') {
     throw new FivetranInstagramError('Finish authorizing the ad account in the Meta window.');
   }
-  if (!connection.paused) return;
-  if (connection.succeeded_at) throw new FivetranInstagramError('This Fivetran connection is paused.');
   const path = '/connections/' + identifier(connection.id);
+  if (!connection.paused) {
+    if (discoverSpendFields) await enableDiscoveredSpendFields(path, connection.schema);
+    return;
+  }
+  if (connection.succeeded_at) throw new FivetranInstagramError('This Fivetran connection is paused.');
   {
     const schema = await api(path + '/schemas/reload', 'POST', { exclude_mode: 'EXCLUDE' });
     const entry = Object.entries(schema?.schemas ?? {}).find(([, value]: [string, any]) => value?.name_in_destination === connection.schema);
@@ -191,7 +228,7 @@ export function normalizeFivetranInstagramReport(rows: unknown[], scope: {
 }
 
 let warehouse: Pool | undefined;
-async function readWarehouse(scope: FivetranInstagramScope, startDate: string, endDate: string) {
+async function readWarehouse(scope: FivetranInstagramScope, startDate: string, endDate: string, duringDiscovery = false) {
   if (!warehouse) {
     const url = new URL(process.env.FIVETRAN_SPEND_DATABASE_URL!);
     // The warehouse uses a separate reader role and Render's private network.
@@ -215,7 +252,8 @@ async function readWarehouse(scope: FivetranInstagramScope, startDate: string, e
     return { account: account.rows[0], rows: facts.rows };
   } catch (error) {
     await client.query('ROLLBACK').catch(() => {});
-    if ((error as any)?.code === '42P01') return null;
+    const code = (error as any)?.code;
+    if (code === '42P01' || (duringDiscovery && code === '42703')) return null;
     throw error;
   } finally { client.release(); }
 }
@@ -244,7 +282,7 @@ export async function getFivetranInstagramPreview(scope: FivetranInstagramScope,
   const recentDate = recentStart.toISOString().slice(0, 10);
   const startDate = window.startDate > recentDate ? window.startDate : recentDate;
   const preview = { ...window, startDate, historyLoading: true as const, campaigns: [] as Array<{ id: string; name: string; spend: number }> };
-  const batch = await readWarehouse(scope, startDate, window.endDate);
+  const batch = await readWarehouse(scope, startDate, window.endDate, true);
   if (!batch?.account) return preview;
   verifyAccount(batch.account, window);
   const observed = normalizeFivetranInstagramReport(batch.rows, { ...window, startDate, accountId: scope.adAccountId });

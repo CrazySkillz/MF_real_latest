@@ -24416,8 +24416,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!campaign) return;
       const connection = await storage.getInstagramConnection(campaign.id);
       if (connection?.method !== 'fivetran') return res.status(404).json({ error: 'Connect Meta first.' });
+      const hasSavedSource = (await storage.getSpendSources(campaign.id, 'ga4')).some(s =>
+        s.isActive !== false && s.sourceType === 'ad_platforms' && JSON.parse(s.mappingConfig || '{}').platform === 'instagram');
       await storage.configureFivetranInstagram(campaign.id, ownerId, connection.id, async scope => {
-        await activateFivetranInstagram(scope);
+        await activateFivetranInstagram(scope, !hasSavedSource);
         return { success: true };
       });
       res.json({ success: true });

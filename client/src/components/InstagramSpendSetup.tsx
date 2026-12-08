@@ -102,8 +102,9 @@ export function InstagramSpendSetup({ campaignId, sourceId, initialMappingConfig
   }
   async function loadSetup() {
     const data = await loadStatus();
-    if (!data.conflict && (((sourceId || data.source) && data.connected) ||
-      (!sourceId && !data.source && data.provider === 'fivetran' && data.accountId))) await loadPreview();
+    if (data.conflict) return;
+    if ((sourceId || data.source) && data.connected) await loadPreview();
+    else if (!sourceId && !data.source && data.provider === 'fivetran' && data.accountId) await checkFivetranCampaigns();
   }
   useEffect(() => {
     generation.current++; void run(loadSetup);
@@ -111,9 +112,10 @@ export function InstagramSpendSetup({ campaignId, sourceId, initialMappingConfig
   }, [campaignId, sourceId]);
   useEffect(() => {
     if (!preview?.historyLoading || busy) return;
-    const timeout = window.setTimeout(() => { void run(loadPreview); }, 30_000);
+    const check = preview.campaigns.length ? loadPreview : checkFivetranCampaigns;
+    const timeout = window.setTimeout(() => { void run(check); }, 30_000);
     return () => window.clearTimeout(timeout);
-  }, [campaignId, sourceId, preview?.historyLoading, busy]);
+  }, [campaignId, sourceId, preview?.historyLoading, preview?.campaigns.length, busy]);
   async function run(action: () => Promise<void>) {
     const id = generation.current;
     setBusy(true); setError('');
@@ -146,7 +148,6 @@ export function InstagramSpendSetup({ campaignId, sourceId, initialMappingConfig
     });
   }
   async function checkFivetranCampaigns() {
-    await loadStatus();
     await request(`${base}/fivetran/activate`, {});
     await loadPreview();
   }

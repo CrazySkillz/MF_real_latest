@@ -102,7 +102,8 @@ export async function provisionFivetranInstagram(scope: FivetranInstagramScope, 
   }
   if (matches[0]) return provisionFivetranInstagram({ ...scope, fivetranConnectionId: matches[0].id }, redirectUrl);
   const created = await api('/connections', 'POST', {
-    group_id: group, service: 'facebook_ads', paused: true, run_setup_tests: false, connect_card_config,
+    group_id: group, service: 'facebook_ads', paused: true, run_setup_tests: false,
+    destination_schema_names: 'FIVETRAN_NAMING', connect_card_config,
     config: {
       schema, sync_mode: 'SpecificAccounts', accounts: [scope.adAccountId], sync_metadata: true, timeframe_months: 'ALL_TIME',
       custom_tables: [{ table_name: reportName, config_type: 'Custom', aggregation: 'Day', level: 'campaign',

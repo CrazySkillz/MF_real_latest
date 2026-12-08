@@ -42,7 +42,8 @@ describe('Instagram spend through Fivetran', () => {
     });
     expect(fetch.mock.calls[0][0]).toContain(`group_id=test_group&schema=${schema}`);
     const request = JSON.parse(fetch.mock.calls[1][1].body);
-    expect(request).toMatchObject({ paused: true, run_setup_tests: false, group_id: 'test_group', connect_card_config: { redirect_uri: redirectUrl },
+    expect(request).toMatchObject({ paused: true, run_setup_tests: false, group_id: 'test_group',
+      destination_schema_names: 'FIVETRAN_NAMING', connect_card_config: { redirect_uri: redirectUrl },
       config: { accounts: [scope.adAccountId], sync_mode: 'SpecificAccounts', custom_tables: [{ table_name: 'instagram_daily_spend', aggregation: 'Day', level: 'campaign', breakdowns: ['publisher_platform'] }] } });
     expect(request).not.toHaveProperty('sync_frequency');
   });

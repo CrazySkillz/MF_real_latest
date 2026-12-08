@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { activateFivetranInstagram, deleteFivetranInstagram, fivetranInstagramSchema, getFivetranInstagramReport,
+import { activateFivetranInstagram, deleteFivetranInstagram, fivetranInstagramSchema, getFivetranInstagramPreview, getFivetranInstagramReport,
   normalizeFivetranInstagramReport, provisionFivetranInstagram } from './services/fivetran-instagram-spend';
 
 const query = vi.hoisted(() => vi.fn());
@@ -83,6 +83,44 @@ describe('Instagram spend through Fivetran', () => {
     vi.stubGlobal('fetch', fetch);
     await expect(deleteFivetranInstagram(scope)).rejects.toThrow('does not match');
     expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('previews committed recent spend during backfill without allowing a full import', async () => {
+    const syncing = remote({ succeeded_at: null, status: { setup_state: 'connected', sync_state: 'syncing', is_historical_sync: true,
+      warnings: [{ code: 'facebook_entities_skipped', message: 'Skipped Entities' }] } });
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(() => Promise.resolve(response(syncing))));
+    query.mockResolvedValueOnce({}).mockResolvedValueOnce({ rows: [{ name: 'campaign two', currency: 'EUR', timezone_name: 'Europe/London' }] })
+      .mockResolvedValueOnce({ rows: facts }).mockResolvedValueOnce({});
+    const window = { ...region, startDate: '2025-12-02' };
+    const recent = await getFivetranInstagramPreview(scope, window);
+    expect(recent).toMatchObject({ historyLoading: true, startDate: '2026-12-03', endDate: '2026-12-04',
+      campaigns: [{ name: 'CC_test – Instagram spend', spend: 1.92 }] });
+    expect(recent).not.toHaveProperty('records');
+    expect(recent).not.toHaveProperty('amount');
+    expect(query.mock.calls[2][1]).toEqual([scope.adAccountId, '2026-11-07', '2026-12-06']);
+    await expect(getFivetranInstagramReport(scope, window)).rejects.toThrow('sync is pending');
+    expect(query).toHaveBeenCalledTimes(4);
+  });
+
+  it('shows a pending state while tables are missing and refuses an unverified currency', async () => {
+    const syncing = remote({ succeeded_at: null, status: { setup_state: 'connected', sync_state: 'syncing', is_historical_sync: true } });
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(() => Promise.resolve(response(syncing))));
+    query.mockResolvedValueOnce({}).mockRejectedValueOnce({ code: '42P01' }).mockResolvedValueOnce({});
+    await expect(getFivetranInstagramPreview(scope, region)).resolves.toMatchObject({ historyLoading: true, campaigns: [] });
+    expect(query.mock.calls[2][0]).toBe('ROLLBACK');
+
+    query.mockResolvedValueOnce({}).mockResolvedValueOnce({ rows: [{ currency: 'USD', timezone_name: 'Europe/London' }] })
+      .mockResolvedValueOnce({ rows: facts }).mockResolvedValueOnce({});
+    await expect(getFivetranInstagramPreview(scope, region)).rejects.toThrow('currency and reporting time zone');
+  });
+
+  it('returns the complete report after the backfill finishes', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(() => Promise.resolve(response(remote()))));
+    query.mockResolvedValueOnce({}).mockResolvedValueOnce({ rows: [{ currency: 'EUR', timezone_name: 'Europe/London' }] })
+      .mockResolvedValueOnce({ rows: facts }).mockResolvedValueOnce({});
+    const report = await getFivetranInstagramPreview(scope, region);
+    expect(report).toMatchObject({ startDate: region.startDate, endDate: region.endDate, amount: 1.92, syncedAt });
+    expect(report).not.toHaveProperty('historyLoading');
   });
 
   it('reads the scoped report in a read-only transaction and returns exact pilot cents', async () => {

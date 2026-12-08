@@ -30,7 +30,7 @@ import multer from "multer";
 import { aggregateCsvRevenueRows, aggregateCsvSpendRows, findInvalidGa4CsvRevenueAmountRows, findInvalidGa4CsvRevenueDateRows, isSupportedGa4CsvRevenueAmount, isSupportedGa4CsvRevenueDate, GA4_CSV_MAX_REVENUE_TOTAL, normalizeFinancialSourceDateKey, parseCsvText } from "./utils/csv";
 import { INSTAGRAM_SPEND_EMAIL_PATH, INSTAGRAM_SPEND_EMAIL_SOURCE_PREFIX, InstagramSpendEmailError, instagramSpendEmailBinding, instagramSpendEmailRouting, instagramSpendReportBinding, readInstagramSpendEmailReport } from "./utils/instagram-spend-email";
 import { activateFivetranInstagram, fivetranInstagramCallbackPath, fivetranInstagramContract, fivetranInstagramEnabled,
-  FivetranInstagramError, getFivetranInstagramReport, provisionFivetranInstagram } from './services/fivetran-instagram-spend';
+  FivetranInstagramError, getFivetranInstagramPreview, getFivetranInstagramReport, provisionFivetranInstagram } from './services/fivetran-instagram-spend';
 import { downloadMetaSpendReport } from "./services/meta-spend-report";
 import { readResendSpendEmail, verifyResendSpendWebhook } from "./services/resend-spend-email";
 import { inspectGa4CsvRevenueDamage } from "./utils/csv-revenue-damage-inventory";
@@ -24511,7 +24511,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error: any) { res.status(409).json({ error: error?.message || 'Could not disconnect Instagram spend' }); }
   });
 
-  const loadInstagramSpendReport = async (campaign: any, source: any, selectedCampaignIds?: string[], change?: InstagramSpendAccountChange & { req: Request }) => {
+  const loadInstagramSpendReport = async (campaign: any, source: any, selectedCampaignIds?: string[], change?: InstagramSpendAccountChange & { req: Request }, allowRecentPreview = false) => {
     const connection = await storage.getInstagramConnection(campaign.id);
     const needsMeta = selectedCampaignIds?.length !== 0;
     const fivetran = connection?.method === 'fivetran';
@@ -24529,8 +24529,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
     const endDate = getReportingDateWindow(1, campaign.reportingTimeZone).endDate;
     if (fivetran) {
       if (change) throw new Error('Use Connect Meta to manage this ad account.');
-      const report = await getFivetranInstagramReport(connection, { startDate, endDate, currency: campaign.currency,
-        timeZone: campaign.reportingTimeZone || 'UTC', selectedCampaignIds });
+      const window = { startDate, endDate, currency: campaign.currency, timeZone: campaign.reportingTimeZone || 'UTC' };
+      const report = allowRecentPreview && !source
+        ? await getFivetranInstagramPreview(connection, window)
+        : await getFivetranInstagramReport(connection, { ...window, selectedCampaignIds });
       return { connection, report, ga4Connection: ga4[0], replacementConnection: undefined };
     }
     const { MetaGraphAPIClient } = await import('./services/meta-graph-api');
@@ -24562,8 +24564,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         if (!source || req.body.sourceId !== source.id || req.body.expectedSourceMappingConfig !== source.mappingConfig) throw new Error('Instagram spend source changed. Reopen setup.');
         change = { ...accountChange, req };
       }
-      const { report } = await loadInstagramSpendReport(campaign, source, undefined, change);
-      res.json({ success: true, campaigns: report.campaigns, currency: report.currency, timeZone: report.timeZone, startDate: report.startDate, endDate: report.endDate });
+      const { report } = await loadInstagramSpendReport(campaign, source, undefined, change, true);
+      res.json({ success: true, campaigns: report.campaigns, currency: report.currency, timeZone: report.timeZone,
+        startDate: report.startDate, endDate: report.endDate, ...('historyLoading' in report ? { historyLoading: true } : {}) });
     } catch (error: any) { res.status(409).json({ error: error?.message || 'Instagram spend could not be verified' }); }
   });
 
@@ -24589,6 +24592,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (req.headers?.['x-import-request-id'] !== undefined && await prepareGa4FinancialImport(req, res, 'spend', 'ad_platforms', 'ga4', input.sourceId)) return;
       const change = input.accountChange ? { ...input.accountChange, req } : undefined;
       const { connection, report, ga4Connection, replacementConnection } = await loadInstagramSpendReport(campaign, source, input.selectedCampaignIds, change);
+      if ('historyLoading' in report) throw new Error('Instagram spend is still syncing.');
       const spendAccount = replacementConnection || connection;
       const mappingConfig = JSON.stringify({ platform: 'instagram', platformContext: 'ga4', version: 1, publisherPlatform: 'instagram',
         ...(connection.method === 'fivetran' ? { provider: 'fivetran' } : {}),

@@ -5,7 +5,7 @@ const mocks = vi.hoisted(() => ({
     writeWithGA4RefreshOwnership: vi.fn(),
     getGA4PublicationVersion: vi.fn(), isGA4NativeRecoveryEligible: vi.fn(), retireGA4RefreshWork: vi.fn(), getRecoverableGA4RefreshWork: vi.fn(),
     getCampaign: vi.fn(), getCampaigns: vi.fn(), getGA4Connections: vi.fn(), getGA4Connection: vi.fn(), updateGA4ConnectionTokens: vi.fn(),
-    getRevenueSources: vi.fn(), getSpendSources: vi.fn(), getGA4DailyMetrics: vi.fn(),
+    getRevenueSources: vi.fn(), getSpendSources: vi.fn(), getPendingFivetranSpendSource: vi.fn(async () => undefined), getGA4DailyMetrics: vi.fn(),
     getGA4OverviewSnapshot: vi.fn(), replaceGA4DailyMetricsWindow: vi.fn(),
     getLatestGA4DailyMetric: vi.fn(), getFinancialDailyComparisonData: vi.fn(), getExecutiveSummaryDailyComparisonData: vi.fn(),
     getCompletedGA4RefreshState: vi.fn(), getCompletedGA4InitialImportState: vi.fn(),

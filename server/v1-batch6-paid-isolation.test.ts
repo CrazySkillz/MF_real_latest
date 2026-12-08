@@ -191,7 +191,7 @@ describe('Batch 6 legacy ad-platform reprocessing isolation', () => {
   const code = source.slice(start, source.indexOf('// Google Sheets (Revenue)', start));
   function fixture(method: string, rows: any[], selectedCampaignIds = '["selected"]') {
     const read = vi.fn(async () => rows), replace = vi.fn(async () => ({})), update = vi.fn(async () => ({}));
-    const f = context({ getSpendSources: async () => [{ id: 'legacy', campaignId, sourceType: 'ad_platforms', platformContext: 'meta', displayName: 'Meta Ads', currency: 'EUR', mappingConfig: '{"selectedCampaignIds":["selected"]}' }],
+    const f = context({ getPendingFivetranSpendSource: async () => undefined, getSpendSources: async () => [{ id: 'legacy', campaignId, sourceType: 'ad_platforms', platformContext: 'meta', displayName: 'Meta Ads', currency: 'EUR', mappingConfig: '{"selectedCampaignIds":["selected"]}' }],
       getMetaConnection: async () => ({ campaignId, method, selectedCampaignIds }), getMetaDailyMetrics: read,
       replaceSpendRecordsForSource: replace, getSpendTotalForRange: async () => ({ totalSpend: 10 }), updateCampaign: update,
     });

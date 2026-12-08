@@ -12,6 +12,7 @@ import { getReportingDateWindow, isCreatedThroughReportingDate } from "./utils/r
 import { writeFinancialDailySnapshotIfReady } from "./utils/financial-daily-snapshot-writer";
 import { beginFinancialDailySnapshotRefreshObservation, recordFinancialDailySnapshotRefreshEvidence } from "./utils/financial-daily-snapshot-observation";
 import { computeKpiValue } from "./ga4-kpi-benchmark-jobs";
+import { readPendingFivetranSpend } from "./services/fivetran-instagram-spend";
 
 const database = vi.hoisted(() => ({ current: null as any }));
 vi.mock("./db", () => ({ get db() { return database.current; }, pool: null }));
@@ -45,10 +46,10 @@ async function sourceResponse() {
   expect(start).toBeGreaterThan(0); expect(end).toBeGreaterThan(start);
   let handler: any;
   const guard = vi.fn();
-  new Function("app", "requireCampaignAccessParamId", "storage", "parseOptionalSpendPlatformContext", "getReportingDateWindow", "isCreatedThroughReportingDate",
+  new Function("app", "requireCampaignAccessParamId", "storage", "parseOptionalSpendPlatformContext", "getReportingDateWindow", "isCreatedThroughReportingDate", "readPendingFivetranSpend",
     ts.transpileModule(text.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText)(
     { get: (_path: string, auth: any, fn: any) => { expect(auth).toBe(guard); handler = fn; } }, guard, storage,
-    () => "ga4", (days: number, zone: string) => getReportingDateWindow(days, zone, now), isCreatedThroughReportingDate);
+    () => "ga4", (days: number, zone: string) => getReportingDateWindow(days, zone, now), isCreatedThroughReportingDate, readPendingFivetranSpend);
   const res: any = { code: 200, setHeader: vi.fn(), status(code: number) { this.code = code; return this; }, json(body: any) { this.body = body; return this; } };
   await handler({ params: { id: "a" }, query: { platformContext: "ga4" } }, res);
   expect(res.code).toBe(200);

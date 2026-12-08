@@ -70,7 +70,7 @@ describe('Instagram spend through Fivetran', () => {
     expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ exclude_mode: 'EXCLUDE' });
     const selection = JSON.parse(fetch.mock.calls[2][1].body);
     expect(selection.schema_change_handling).toBe('BLOCK_ALL');
-    expect(Object.keys(selection.schemas[schema].tables)).toEqual(['ads', 'ig']);
+    expect(selection.schemas[schema].tables).toEqual({ ads: { enabled: true }, ig: { enabled: true } });
     expect(JSON.parse(fetch.mock.calls[3][1].body)).toEqual({ paused: false, run_setup_tests: false });
   });
 

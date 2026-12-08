@@ -5,8 +5,6 @@ import { normalizeReportingTimeZone } from '../utils/reporting-timezone';
 
 const reportName = 'instagram_daily_spend';
 const accountName = 'account_history';
-const reportColumns = ['date', 'account_id', 'campaign_id', 'campaign_name', 'account_currency', 'publisher_platform', 'spend'];
-const accountColumns = ['id', 'name', 'currency', 'timezone_name'];
 const identifier = (value: string) => encodeURIComponent(value);
 const accountIdFormat = /^\d{1,32}$/;
 const providerIdFormat = /^[\w-]{1,128}$/;
@@ -129,12 +127,9 @@ export async function activateFivetranInstagram(scope: FivetranInstagramScope) {
     const accounts = Object.keys(tables ?? {}).find(key => tables[key].name_in_destination === accountName);
     const report = Object.keys(tables ?? {}).find(key => tables[key].name_in_destination === reportName);
     if (!entry || !accounts || !report) throw new FivetranInstagramError('Fivetran has not made the required report tables available yet.');
-    const allow = (names: string[]) => Object.fromEntries(names.map(name => [name, { enabled: true }]));
+    // Facebook Ads supports table selection. Its reporting fields are configured on the custom report.
     const updated = await api(path + '/schemas', 'PATCH', { schema_change_handling: 'BLOCK_ALL', schemas: { [entry[0]]: {
-      enabled: true, tables: {
-        [accounts]: { enabled: true, columns: allow(accountColumns) },
-        [report]: { enabled: true, columns: allow(reportColumns) },
-      },
+      enabled: true, tables: { [accounts]: { enabled: true }, [report]: { enabled: true } },
     } } });
     const enabled = Object.values(updated?.schemas?.[entry[0]]?.tables ?? {}).filter((table: any) => table.enabled)
       .map((table: any) => table.name_in_destination);

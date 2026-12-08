@@ -29,6 +29,8 @@ import { buildGA4GoogleAdsSpendMaterialization } from './ga4-google-ads-spend';
 import multer from "multer";
 import { aggregateCsvRevenueRows, aggregateCsvSpendRows, findInvalidGa4CsvRevenueAmountRows, findInvalidGa4CsvRevenueDateRows, isSupportedGa4CsvRevenueAmount, isSupportedGa4CsvRevenueDate, GA4_CSV_MAX_REVENUE_TOTAL, normalizeFinancialSourceDateKey, parseCsvText } from "./utils/csv";
 import { INSTAGRAM_SPEND_EMAIL_PATH, INSTAGRAM_SPEND_EMAIL_SOURCE_PREFIX, InstagramSpendEmailError, instagramSpendEmailBinding, instagramSpendEmailRouting, instagramSpendReportBinding, readInstagramSpendEmailReport } from "./utils/instagram-spend-email";
+import { activateFivetranInstagram, fivetranInstagramCallbackPath, fivetranInstagramContract, fivetranInstagramEnabled,
+  FivetranInstagramError, getFivetranInstagramReport, provisionFivetranInstagram } from './services/fivetran-instagram-spend';
 import { downloadMetaSpendReport } from "./services/meta-spend-report";
 import { readResendSpendEmail, verifyResendSpendWebhook } from "./services/resend-spend-email";
 import { inspectGa4CsvRevenueDamage } from "./utils/csv-revenue-damage-inventory";
@@ -24366,14 +24368,63 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const connection = await storage.getInstagramConnection(req.params.id);
       const sources = (await storage.getSpendSources(req.params.id, 'ga4')).filter(s => s.isActive !== false && s.sourceType === 'ad_platforms'
         && JSON.parse(s.mappingConfig || '{}').platform === 'instagram');
-      const connected = !!connection?.spendOnly && connection.method === 'oauth' && !!connection.accessToken
+      const fivetran = connection?.method === 'fivetran' && connection.spendOnly && connection.sourceContractVersion === fivetranInstagramContract;
+      const connected = (!!fivetran && sources.length === 1) || (!!connection?.spendOnly && connection.method === 'oauth' && !!connection.accessToken
         && connection.sourceContractVersion === 'ga4_instagram_spend_v1' && connection.publisherPlatformFilter === 'instagram'
-        && !!connection.expiresAt && new Date(connection.expiresAt).getTime() > Date.now();
+        && !!connection.expiresAt && new Date(connection.expiresAt).getTime() > Date.now());
       if (sources.length > 1) throw new Error('Multiple Instagram spend sources require review');
-      res.json({ connected, accountName: connected ? connection.adAccountName : null, accountId: connected ? connection.adAccountId : null,
+      res.json({ connected, accountName: connected ? connection?.adAccountName : null, accountId: connected || fivetran ? connection?.adAccountId : null,
         source: sources[0] ? { id: sources[0].id, mappingConfig: sources[0].mappingConfig } : null,
-        conflict: !!connection && !connection.spendOnly });
+        conflict: !!connection && !connection.spendOnly, ...(fivetranInstagramEnabled() ? { fivetranAvailable: true } : {}),
+        ...(fivetran ? { provider: 'fivetran' } : {}) });
     } catch { res.status(503).json({ error: 'Instagram connection status is unavailable. Try again.' }); }
+  });
+
+  app.post('/api/campaigns/:id/ga4/instagram-spend/fivetran/connect', oauthRateLimiter, async (req, res) => {
+    try {
+      if (!fivetranInstagramEnabled()) return res.status(404).json({ error: 'Connect Meta is unavailable.' });
+      const ownerId = getActorId(req);
+      if (!ownerId) return res.status(401).json({ error: 'Sign in to connect Meta.' });
+      const campaign = await ensureCampaignAccess(req, res, req.params.id);
+      if (!campaign) return;
+      const { accountId } = z.object({ accountId: z.string().regex(/^\d{1,32}$/) }).strict().parse(req.body);
+      const ga4 = (await storage.getGA4Connections(campaign.id)).filter(c => c.isActive !== false && c.propertyId && c.importStartDate);
+      if (ga4.length !== 1) return res.status(409).json({ error: 'A saved Google Analytics import date range is required.' });
+      const redirect = new URL(fivetranInstagramCallbackPath, process.env.APP_BASE_URL).href;
+      const connection = await storage.reserveFivetranInstagram(campaign.id, ownerId, accountId);
+      const result = await storage.configureFivetranInstagram(campaign.id, ownerId, connection.id, scope => provisionFivetranInstagram(scope, redirect));
+      res.set('Cache-Control', 'no-store').json({ authUrl: result.authUrl });
+    } catch (error) {
+      if (error instanceof FivetranInstagramError) return res.status(error.status).json({ error: error.message });
+      if (error instanceof z.ZodError) return res.status(400).json({ error: 'Enter the numeric Meta ad account ID.' });
+      res.status(503).json({ error: 'Could not open Meta authorization. Try again.' });
+    }
+  });
+
+  app.get(fivetranInstagramCallbackPath, (_req, res) => {
+    if (!fivetranInstagramEnabled()) return res.sendStatus(404);
+    // The popup is a notification only. No callback parameters grant access.
+    res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' })
+      .send('<p>Return to MimoSaaS to finish connecting Meta.</p><script>window.opener?.postMessage({type:"mimo_fivetran_complete"}, window.location.origin);window.close();</script>');
+  });
+
+  app.post('/api/campaigns/:id/ga4/instagram-spend/fivetran/activate', oauthRateLimiter, async (req, res) => {
+    try {
+      const ownerId = getActorId(req);
+      if (!ownerId) return res.status(401).json({ error: 'Sign in to connect Meta.' });
+      const campaign = await ensureCampaignAccess(req, res, req.params.id);
+      if (!campaign) return;
+      const connection = await storage.getInstagramConnection(campaign.id);
+      if (connection?.method !== 'fivetran') return res.status(404).json({ error: 'Connect Meta first.' });
+      await storage.configureFivetranInstagram(campaign.id, ownerId, connection.id, async scope => {
+        await activateFivetranInstagram(scope);
+        return { success: true };
+      });
+      res.json({ success: true });
+    } catch (error) {
+      if (error instanceof FivetranInstagramError) return res.status(error.status).json({ error: error.message });
+      res.status(503).json({ error: 'Could not start the Instagram spend sync. Try again.' });
+    }
   });
 
   app.post('/api/campaigns/:id/ga4/instagram-spend/import-report', importRateLimiter, async (req, res) => {
@@ -24463,16 +24514,25 @@ export async function registerRoutes(app: Express): Promise<Server> {
   const loadInstagramSpendReport = async (campaign: any, source: any, selectedCampaignIds?: string[], change?: InstagramSpendAccountChange & { req: Request }) => {
     const connection = await storage.getInstagramConnection(campaign.id);
     const needsMeta = selectedCampaignIds?.length !== 0;
-    if (!connection?.spendOnly || connection.method !== 'oauth' || connection.campaignId !== campaign.id
-      || connection.sourceContractVersion !== 'ga4_instagram_spend_v1' || connection.publisherPlatformFilter !== 'instagram'
-      || (needsMeta && !change && (!connection.accessToken || !connection.expiresAt || new Date(connection.expiresAt).getTime() <= Date.now()))) throw new Error('Reconnect Instagram spend to continue');
+    const fivetran = connection?.method === 'fivetran';
+    const contract = fivetran ? fivetranInstagramContract : 'ga4_instagram_spend_v1';
+    if (!connection?.spendOnly || (!fivetran && connection.method !== 'oauth') || connection.campaignId !== campaign.id
+      || connection.sourceContractVersion !== contract || connection.publisherPlatformFilter !== 'instagram'
+      || (!fivetran && needsMeta && !change && (!connection.accessToken || !connection.expiresAt || new Date(connection.expiresAt).getTime() <= Date.now()))) throw new Error('Reconnect Instagram spend to continue');
     const ga4 = (await storage.getGA4Connections(campaign.id)).filter(c => c.isActive !== false && c.propertyId);
     if (ga4.length !== 1 || !ga4[0].importStartDate) throw new Error('A saved GA4 import date range is required');
     const mapping = source ? JSON.parse(source.mappingConfig || '{}') : null;
-    if (mapping && (mapping.platform !== 'instagram' || mapping.adAccountId !== connection.adAccountId || mapping.connectionId !== connection.id
+    if (mapping && (mapping.platform !== 'instagram' || (mapping.provider === 'fivetran') !== fivetran
+      || mapping.adAccountId !== connection.adAccountId || mapping.connectionId !== connection.id
       || mapping.publisherPlatform !== 'instagram' || mapping.version !== 1)) throw new Error('Instagram spend source no longer matches this connection');
     const startDate = mapping?.startDate || String(ga4[0].importStartDate).slice(0, 10);
     const endDate = getReportingDateWindow(1, campaign.reportingTimeZone).endDate;
+    if (fivetran) {
+      if (change) throw new Error('Use Connect Meta to manage this ad account.');
+      const report = await getFivetranInstagramReport(connection, { startDate, endDate, currency: campaign.currency,
+        timeZone: campaign.reportingTimeZone || 'UTC', selectedCampaignIds });
+      return { connection, report, ga4Connection: ga4[0], replacementConnection: undefined };
+    }
     const { MetaGraphAPIClient } = await import('./services/meta-graph-api');
     let replacementConnection;
     if (change) {
@@ -24531,9 +24591,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const { connection, report, ga4Connection, replacementConnection } = await loadInstagramSpendReport(campaign, source, input.selectedCampaignIds, change);
       const spendAccount = replacementConnection || connection;
       const mappingConfig = JSON.stringify({ platform: 'instagram', platformContext: 'ga4', version: 1, publisherPlatform: 'instagram',
-        connectionId: connection.id, adAccountId: spendAccount.adAccountId, adAccountName: spendAccount.adAccountName, selectedCampaignIds: input.selectedCampaignIds,
+        ...(connection.method === 'fivetran' ? { provider: 'fivetran' } : {}),
+        connectionId: connection.id, adAccountId: spendAccount.adAccountId,
+        adAccountName: 'accountName' in report ? report.accountName : spendAccount.adAccountName, selectedCampaignIds: input.selectedCampaignIds,
         selectedCampaigns: report.campaigns.filter(c => input.selectedCampaignIds.includes(c.id)), startDate: report.startDate, endDate: report.endDate,
-        currency: report.currency, timeZone: report.timeZone, amount: report.amount, fetchedAt: new Date().toISOString() });
+        currency: report.currency, timeZone: report.timeZone, amount: report.amount,
+        fetchedAt: 'syncedAt' in report ? report.syncedAt : new Date().toISOString() });
       const saved = await storage.replaceSpendSourceWithRecords(campaign.id, source?.id || null, 'ad_platforms', 'ga4', {
         ...((req as any)._ga4FinancialImport ? { id: (req as any)._ga4FinancialImport.id } : {}), campaignId: campaign.id, sourceType: 'ad_platforms', platformContext: 'ga4', displayName: 'Instagram',
         currency: report.currency, mappingConfig, isActive: true,

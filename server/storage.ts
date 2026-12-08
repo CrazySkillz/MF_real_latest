@@ -1,6 +1,7 @@
 import { billingCustomers, billingEnrollments, googleSheetsClientServiceAccounts, type BillingEnrollment, type GoogleSheetsClientServiceAccount } from "@shared/schema";
 import { getGoogleSheetsClientServiceAccountEmail } from "./utils/google-sheets-service-account";
 import { INSTAGRAM_SPEND_EMAIL_METHOD, INSTAGRAM_SPEND_EMAIL_SOURCE_PREFIX, InstagramSpendEmailError, instagramSpendEmailDay, mergeInstagramSpendEmailDays, type InstagramSpendReportBinding, type InstagramSpendEmailDay } from "./utils/instagram-spend-email";
+import { deleteFivetranInstagram, fivetranInstagramContract, FivetranInstagramError, type FivetranInstagramScope } from './services/fivetran-instagram-spend';
 import { type Client, type InsertClient, type Campaign, type InsertCampaign, type Metric, type InsertMetric, type Integration, type InsertIntegration, type PerformanceData, type InsertPerformanceData, type GA4Connection, type InsertGA4Connection, type GA4DailyMetric, type InsertGA4DailyMetric, type GA4OverviewSnapshot, type LinkedInDailyMetric, type InsertLinkedInDailyMetric, type SpendSource, type InsertSpendSource, type SpendRecord, type InsertSpendRecord, type RevenueSource, type InsertRevenueSource, type RevenueRecord, type InsertRevenueRecord, type GoogleSheetsConnection, type InsertGoogleSheetsConnection, type HubspotConnection, type InsertHubspotConnection, type SalesforceConnection, type InsertSalesforceConnection, type ShopifyConnection, type InsertShopifyConnection, type LinkedInConnection, type InsertLinkedInConnection, type MetaConnection, type InsertMetaConnection, type MetaDailyMetric, type InsertMetaDailyMetric, type MetaKpi, type InsertMetaKpi, type MetaBenchmark, type InsertMetaBenchmark, type MetaReport, type InsertMetaReport, type GoogleAdsConnection, type InsertGoogleAdsConnection, type GoogleAdsDailyMetric, type InsertGoogleAdsDailyMetric, type LinkedInImportSession, type InsertLinkedInImportSession, type LinkedInImportMetric, type InsertLinkedInImportMetric, type LinkedInAdPerformance, type InsertLinkedInAdPerformance, type LinkedInReport, type InsertLinkedInReport, type CustomIntegration, type InsertCustomIntegration, type CustomIntegrationMetrics, type InsertCustomIntegrationMetrics, type ConversionEvent, type InsertConversionEvent, type KPI, type InsertKPI, type KPIPeriod, type KPIProgress, type InsertKPIProgress, type KPIAlert, type InsertKPIAlert, type KPIReport, type InsertKPIReport, type Benchmark, type InsertBenchmark, type BenchmarkHistory, type InsertBenchmarkHistory, type MetricSnapshot, type InsertMetricSnapshot, type FinancialDailySnapshotInput, financialDailySnapshotInputSchema, type Notification, type InsertNotification, type ABTest, type InsertABTest, type ABTestVariant, type InsertABTestVariant, type ABTestResult, type InsertABTestResult, type ABTestEvent, type InsertABTestEvent, type AttributionModel, type InsertAttributionModel, type CustomerJourney, type InsertCustomerJourney, type Touchpoint, type InsertTouchpoint, type AttributionResult, type InsertAttributionResult, type AttributionInsight, type InsertAttributionInsight, clients, campaigns, metrics, integrations, performanceData, ga4Connections, ga4DailyMetrics, ga4OverviewSnapshots, linkedinDailyMetrics, spendSources, spendRecords, revenueSources, revenueRecords, notifications, emailAlertEvents, googleSheetsConnections, hubspotConnections, salesforceConnections, shopifyConnections, linkedinConnections, metaConnections, metaDailyMetrics, metaKpis, metaBenchmarks, metaReports, googleAdsConnections, googleAdsDailyMetrics, linkedinImportSessions, linkedinImportMetrics, linkedinAdPerformance, linkedinReports, reportSnapshots, reportSendEvents, customIntegrations, customIntegrationMetrics, conversionEvents, kpis, kpiPeriods, kpiProgress, kpiAlerts, kpiReports, benchmarks, benchmarkHistory, metricSnapshots, abTests, abTestVariants, abTestResults, abTestEvents, attributionModels, customerJourneys, touchpoints, attributionResults, attributionInsights } from "@shared/schema";
 import { type InstagramConnection, type InsertInstagramConnection, type InstagramDailyMetric, type InsertInstagramDailyMetric, type TikTokConnection, type InsertTikTokConnection, type TikTokDailyMetric, type InsertTikTokDailyMetric, instagramConnections, instagramDailyMetrics, tiktokConnections, tiktokDailyMetrics } from "@shared/schema";
 import { type GA4GoogleAdsSpendConnection, type InsertGA4GoogleAdsSpendConnection, type GA4GoogleAdsSpendDailyMetric, type InsertGA4GoogleAdsSpendDailyMetric, ga4GoogleAdsSpendConnections, ga4GoogleAdsSpendDailyMetrics } from "@shared/schema";
@@ -210,6 +211,21 @@ export type GA4RefreshWriteInput = {
     replacementConnection?: { adAccountId: string; adAccountName: string; accessToken: string; expiresAt: Date };
   };
 };
+
+function isInstagramSpendProvider(link: any, provider?: string): boolean {
+  if (!link?.spendOnly) return false;
+  return provider === 'fivetran'
+    ? link.method === 'fivetran' && link.sourceContractVersion === fivetranInstagramContract && Boolean(link.fivetranConnectionId)
+    : link.method === 'oauth' && link.sourceContractVersion === 'ga4_instagram_spend_v1';
+}
+
+function readFivetranSourceConnection(mappingConfig?: string | null): string | undefined {
+  try {
+    const mapping = JSON.parse(mappingConfig || '{}');
+    return mapping.platform === 'instagram' && mapping.provider === 'fivetran' && typeof mapping.connectionId === 'string'
+      ? mapping.connectionId : undefined;
+  } catch { return undefined; }
+}
 
 export type GA4RefreshConnectionWriteInput = GA4RefreshWriteInput & { expectedConnection?: Record<string, any> };
 
@@ -432,6 +448,8 @@ export interface IStorage {
   // Instagram Connections
   getInstagramConnection(campaignId: string): Promise<InstagramConnection | undefined>;
   saveInstagramSpendConnection(campaignId: string, connection: InsertInstagramConnection, expectedId: string | null): Promise<InstagramConnection>;
+  reserveFivetranInstagram(campaignId: string, ownerId: string, adAccountId: string): Promise<InstagramConnection>;
+  configureFivetranInstagram<T>(campaignId: string, ownerId: string, expectedId: string, configure: (connection: FivetranInstagramScope) => Promise<T & { connectionId?: string }>): Promise<T>;
   disconnectInstagramSpend(campaignId: string): Promise<void>;
   createInstagramConnection(connection: InsertInstagramConnection): Promise<InstagramConnection>;
   updateInstagramConnection(campaignId: string, connection: Partial<InsertInstagramConnection>): Promise<InstagramConnection | undefined>;
@@ -1161,6 +1179,7 @@ export class DatabaseStorage implements IStorage {
     await tx.delete(shopifyConnections).where(eq(shopifyConnections.campaignId, campaignId));
     await tx.delete(linkedinConnections).where(eq(linkedinConnections.campaignId, campaignId));
     await tx.delete(metaConnections).where(eq(metaConnections.campaignId, campaignId));
+    await this.removeFivetranInstagramConnection(tx, campaignId);
     await tx.delete(instagramConnections).where(eq(instagramConnections.campaignId, campaignId));
     await tx.delete(tiktokConnections).where(eq(tiktokConnections.campaignId, campaignId));
     await tx.delete(googleAdsConnections).where(eq(googleAdsConnections.campaignId, campaignId));
@@ -1891,7 +1910,7 @@ export class DatabaseStorage implements IStorage {
                   const links = await tx.select().from(instagramConnections).where(eq(instagramConnections.campaignId, campaignId));
                   if (mapping.version !== 1 || mapping.publisherPlatform !== 'instagram' || links.length !== 1
                     || links[0].id !== mapping.connectionId || links[0].adAccountId !== mapping.adAccountId
-                    || !links[0].spendOnly || links[0].method !== 'oauth' || links[0].sourceContractVersion !== 'ga4_instagram_spend_v1'
+                    || !isInstagramSpendProvider(links[0], mapping.provider)
                     || links[0].publisherPlatformFilter !== 'instagram') return false;
                 } else if (mapping.platform !== 'google_ads') return false;
               } catch { return false; }
@@ -1907,8 +1926,8 @@ export class DatabaseStorage implements IStorage {
         if (options.includeFinancialSources && (table === googleAdsConnections || table === ga4GoogleAdsSpendConnections)) continue;
         if (options.includeFinancialSources && table === instagramConnections) {
           const links = await tx.select().from(instagramConnections).where(eq(instagramConnections.campaignId, campaignId));
-          if (links.every((link: any) => link.spendOnly === true && link.method === 'oauth'
-            && link.sourceContractVersion === 'ga4_instagram_spend_v1' && link.publisherPlatformFilter === 'instagram')) continue;
+          if (links.every((link: any) => link.publisherPlatformFilter === 'instagram'
+            && (isInstagramSpendProvider(link, link.method) || (link.method === 'fivetran' && link.spendOnly)))) continue;
           return false;
         }
         const [source] = await tx.select({ id: table.id }).from(table).where(eq(table.campaignId, campaignId)).limit(1);
@@ -2666,6 +2685,8 @@ export class DatabaseStorage implements IStorage {
     const [target] = await db.select().from(spendSources).where(sql`${spendSources.id}::text = ${sourceId}`);
     if (!target) return false;
     const save = async (db: any) => {
+    const fivetranId = readFivetranSourceConnection(target.mappingConfig);
+    if (fivetranId) await this.removeFivetranInstagramConnection(db, target.campaignId, fivetranId);
     const result = await db
       .update(spendSources)
       .set({ isActive: false } as any)
@@ -2686,8 +2707,10 @@ export class DatabaseStorage implements IStorage {
         eq(spendSources.campaignId, campaignId),
         eq(spendSources.isActive, true),
         contextCondition,
-      )).returning({ id: spendSources.id });
+      )).returning({ id: spendSources.id, mappingConfig: spendSources.mappingConfig });
       if (!deletedSource) return false;
+      const fivetranId = platformContext === 'ga4' && readFivetranSourceConnection(deletedSource.mappingConfig);
+      if (fivetranId) await this.removeFivetranInstagramConnection(tx, campaignId, fivetranId);
       await tx.delete(spendRecords).where(and(
         eq(spendRecords.spendSourceId, sourceId),
         eq(spendRecords.campaignId, campaignId),
@@ -2936,7 +2959,9 @@ export class DatabaseStorage implements IStorage {
           || ga4.length !== 1 || ga4[0].id !== expected.ga4Connection?.id || ga4[0].propertyId !== expected.ga4Connection.propertyId
           || ga4[0].importStartDate !== expected.ga4Connection.importStartDate
           || parent.currency !== expected.campaign.currency || parent.reportingTimeZone !== expected.campaign.reportingTimeZone
-          || connections.length !== 1 || current.id !== expected.connection.id || !current.spendOnly || current.method !== 'oauth'
+          || connections.length !== 1 || current.id !== expected.connection.id || current.method !== expected.connection.method
+          || !isInstagramSpendProvider(current, expected.connection.method)
+          || current.fivetranConnectionId !== expected.connection.fivetranConnectionId
           || current.adAccountId !== expected.connection.adAccountId || !isDeepStrictEqual(current.encryptedTokens, expected.connection.encryptedTokens)
           || platformContext !== 'ga4' || sourceType !== 'ad_platforms' || source.displayName !== 'Instagram'
           || source.currency !== parent.currency || records.some(r => r.currency !== parent.currency)) throw new Error('Instagram spend inputs changed. Reopen setup and try again.');
@@ -2949,7 +2974,7 @@ export class DatabaseStorage implements IStorage {
           const replacement = expected.replacementConnection;
           const previousMapping = JSON.parse(expectedSourceMappingConfig || '{}');
           const nextMapping = JSON.parse(source.mappingConfig || '{}');
-          if (guarded || !existingSourceId || !expectedSourceMappingConfig || previousMapping.platform !== 'instagram'
+          if (current.method !== 'oauth' || guarded || !existingSourceId || !expectedSourceMappingConfig || previousMapping.platform !== 'instagram'
             || previousMapping.connectionId !== current.id || previousMapping.adAccountId !== current.adAccountId
             || nextMapping.platform !== 'instagram' || nextMapping.connectionId !== current.id || nextMapping.adAccountId !== replacement.adAccountId
             || !replacement.accessToken || !(replacement.expiresAt.getTime() > Date.now())) {
@@ -5734,11 +5759,59 @@ export class DatabaseStorage implements IStorage {
     return hydrateDecryptedTokens(connection) as any;
   }
 
+  async reserveFivetranInstagram(campaignId: string, ownerId: string, adAccountId: string): Promise<InstagramConnection> {
+    return db.transaction(async (tx: any) => {
+      const [parent] = await tx.select().from(campaigns).where(eq(campaigns.id, campaignId)).for('update');
+      if (!parent || parent.ownerId !== ownerId || parent.status !== 'active') {
+        throw new FivetranInstagramError('Open an active campaign you own to connect Meta.');
+      }
+      const links = await tx.select().from(instagramConnections).where(eq(instagramConnections.campaignId, campaignId));
+      if (links.length > 1 || (links[0] && (links[0].method !== 'fivetran' || links[0].adAccountId !== adAccountId))) {
+        throw new FivetranInstagramError('Disconnect the existing Instagram account before connecting a different one.');
+      }
+      if (links[0]) return links[0];
+      const sources: SpendSource[] = await tx.select().from(spendSources).where(and(eq(spendSources.campaignId, campaignId),
+        eq(spendSources.isActive, true), spendPlatformContextPredicate('ga4')));
+      if (sources.some(source => source.id.startsWith(INSTAGRAM_SPEND_EMAIL_SOURCE_PREFIX) ||
+          (source.sourceType === 'ad_platforms' && JSON.parse(source.mappingConfig || '{}').platform === 'instagram'))) {
+        throw new FivetranInstagramError('Remove the existing Instagram spend source before connecting Meta through Fivetran.');
+      }
+      const [connection] = await tx.insert(instagramConnections).values({ campaignId, adAccountId, method: 'fivetran', spendOnly: true,
+        publisherPlatformFilter: 'instagram', sourceContractVersion: fivetranInstagramContract }).returning();
+      return connection;
+    });
+  }
+
+  async configureFivetranInstagram<T>(campaignId: string, ownerId: string, expectedId: string, configure: (connection: FivetranInstagramScope) => Promise<T & { connectionId?: string }>): Promise<T> {
+    return db.transaction(async (tx: any) => {
+      const [parent] = await tx.select().from(campaigns).where(eq(campaigns.id, campaignId)).for('update');
+      const [connection] = await tx.select().from(instagramConnections).where(and(eq(instagramConnections.campaignId, campaignId),
+        eq(instagramConnections.id, expectedId), eq(instagramConnections.method, 'fivetran')));
+      if (!parent || parent.ownerId !== ownerId || parent.status !== 'active' || !connection) {
+        throw new FivetranInstagramError('The Instagram connection changed. Reopen setup.');
+      }
+      const result = await configure(connection);
+      if (!connection.fivetranConnectionId && result.connectionId) {
+        await tx.update(instagramConnections).set({ fivetranConnectionId: result.connectionId }).where(eq(instagramConnections.id, connection.id));
+      }
+      return result;
+    });
+  }
+
+  private async removeFivetranInstagramConnection(tx: any, campaignId: string, expectedId?: string): Promise<void> {
+    const [connection] = await tx.select().from(instagramConnections).where(and(eq(instagramConnections.campaignId, campaignId),
+      eq(instagramConnections.method, 'fivetran'))).for('update');
+    if (!connection) return;
+    if (expectedId !== undefined && connection.id !== expectedId) throw new FivetranInstagramError('The Instagram connection changed. Reopen setup.');
+    await deleteFivetranInstagram(connection);
+    await tx.delete(instagramConnections).where(and(eq(instagramConnections.campaignId, campaignId), eq(instagramConnections.id, connection.id)));
+  }
+
   async saveInstagramSpendConnection(campaignId: string, connection: InsertInstagramConnection, expectedId: string | null): Promise<InstagramConnection> {
     return this.writeGA4RefreshInputChange(campaignId, async tx => {
       const [parent] = await tx.select().from(campaigns).where(eq(campaigns.id, campaignId)).for('update');
       const current = await tx.select().from(instagramConnections).where(eq(instagramConnections.campaignId, campaignId)).for('update');
-      if (!parent?.ownerId || current.length > 1 || (current[0]?.id || null) !== expectedId || (current[0] && !current[0].spendOnly)) throw new Error('Instagram connection changed or is used by Connected Platforms');
+      if (!parent?.ownerId || current.length > 1 || (current[0]?.id || null) !== expectedId || (current[0] && (!current[0].spendOnly || current[0].method === 'fivetran'))) throw new Error('Instagram connection changed or is used by Connected Platforms');
       const sources = await tx.select().from(spendSources).where(and(eq(spendSources.campaignId, campaignId), eq(spendSources.isActive, true), spendPlatformContextPredicate('ga4')));
       if (sources.some((s: any) => s.sourceType === 'ad_platforms' && JSON.parse(s.mappingConfig || '{}').platform === 'instagram') && current[0]?.adAccountId !== connection.adAccountId) throw new Error('Remove the existing Instagram spend source before changing ad accounts');
       const values = { ...connection, campaignId, method: 'oauth', spendOnly: true, publisherPlatformFilter: 'instagram', sourceContractVersion: 'ga4_instagram_spend_v1', accessToken: null, refreshToken: null,
@@ -5754,6 +5827,7 @@ export class DatabaseStorage implements IStorage {
       await tx.select().from(campaigns).where(eq(campaigns.id, campaignId)).for('update');
       const connections = await tx.select().from(instagramConnections).where(eq(instagramConnections.campaignId, campaignId)).for('update');
       if (connections.some((c: any) => !c.spendOnly)) throw new Error('The separate Instagram Connected Platform has been preserved');
+      await this.removeFivetranInstagramConnection(tx, campaignId);
       const sources = await tx.select().from(spendSources).where(and(eq(spendSources.campaignId, campaignId), eq(spendSources.isActive, true), spendPlatformContextPredicate('ga4')));
       const ids = sources.filter((s: any) => s.sourceType === 'ad_platforms' && JSON.parse(s.mappingConfig || '{}').platform === 'instagram').map((s: any) => s.id);
       if (ids.length) {
@@ -5761,7 +5835,7 @@ export class DatabaseStorage implements IStorage {
         await tx.update(spendSources).set({ isActive: false }).where(and(eq(spendSources.campaignId, campaignId), inArray(spendSources.id, ids)));
       }
       await tx.delete(instagramConnections).where(and(eq(instagramConnections.campaignId, campaignId), eq(instagramConnections.spendOnly, true)));
-      return true;
+      return ids.length > 0 || connections.some((connection: any) => connection.method !== 'fivetran');
     }, 0, false, true, undefined, true);
   }
 
@@ -5816,6 +5890,7 @@ export class DatabaseStorage implements IStorage {
   async deleteInstagramConnection(campaignId: string): Promise<boolean> {
     return this.writeGA4RefreshInputChange(campaignId, async db => {
     return await db.transaction(async (tx: any) => {
+      await this.removeFivetranInstagramConnection(tx, campaignId);
       await deleteInstagramFinancialDataForCampaign(tx, campaignId);
       const result = await tx
         .delete(instagramConnections)

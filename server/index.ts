@@ -934,6 +934,7 @@ process.on('uncaughtException', (error: Error) => {
             );
           `);
           await db.execute(sql`
+            ALTER TABLE instagram_connections ADD COLUMN IF NOT EXISTS fivetran_connection_id TEXT;
             CREATE INDEX IF NOT EXISTS idx_instagram_connections_campaign_id
             ON instagram_connections(campaign_id);
           `);

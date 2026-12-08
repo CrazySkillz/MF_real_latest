@@ -8,6 +8,7 @@ import * as schema from '../shared/schema';
 const database = vi.hoisted(() => ({ current: null as any }));
 vi.mock('./db', () => ({ get db() { return database.current; }, pool: null }));
 import { DatabaseStorage } from './storage';
+import { fivetranInstagramSchema } from './services/fivetran-instagram-spend';
 const url = process.env.GA4_TEST_DATABASE_URL || '';
 if (url) { const u = new URL(url); if (u.hostname !== '127.0.0.1' || u.pathname !== '/ga4_alignment_test' || u.search || process.env.DATABASE_URL) throw new Error('Isolated local test database required'); }
 const schemaName = `instagram_spend_${randomUUID().replaceAll('-', '')}`;
@@ -122,6 +123,40 @@ describe.skipIf(!url)('Instagram spend atomic persistence', () => {
     expect(after.spend_records).toEqual(before.spend_records.filter((r: any) => r.spend_source_id !== 'source-a'));
     expect(after.spend_sources.find((r: any) => r.id === 'source-a').is_active).toBe(false);
     expect(after.campaigns).toEqual(before.campaigns); await expect(save('source-a', options)).rejects.toThrow(); expect(await inventory()).toEqual(after);
+  });
+  it('reserves one Fivetran account, saves only its spend and removes its connector with the source', async () => {
+    await storage.disconnectInstagramSpend('a');
+    await expect(storage.reserveFivetranInstagram('a', 'owner-b', '555')).rejects.toThrow('campaign you own');
+    const connection = await storage.reserveFivetranInstagram('a', 'owner-a', '555');
+    expect(await storage.reserveFivetranInstagram('a', 'owner-a', '555')).toMatchObject({ id: connection.id, method: 'fivetran' });
+    await expect(storage.reserveFivetranInstagram('a', 'owner-a', '666')).rejects.toThrow('existing Instagram account');
+    await storage.configureFivetranInstagram('a', 'owner-a', connection.id, async () => ({ connectionId: 'remote-a' }));
+    const options = await guard();
+    const config = JSON.stringify({ platform: 'instagram', provider: 'fivetran', connectionId: connection.id,
+      version: 1, adAccountId: '555', selectedCampaignIds: ['11'], publisherPlatform: 'instagram' });
+    const before = await inventory();
+    const saved = await storage.replaceSpendSourceWithRecords('a', null, 'ad_platforms', 'ga4', { ...source, mappingConfig: config },
+      [{ campaignId: 'a', date: '2026-12-03', spend: '1.50', currency: 'EUR', sourceType: 'ad_platforms' },
+        { campaignId: 'a', date: '2026-12-04', spend: '0.42', currency: 'EUR', sourceType: 'ad_platforms' }], undefined, options as any);
+    expect(await storage.getSpendTotalForRange('a', '2026-12-03', '2026-12-04', 'ga4')).toMatchObject({ totalSpend: 1.92 });
+    await expect(storage.saveInstagramSpendConnection('a', { campaignId: 'a', method: 'oauth', adAccountId: '555' }, connection.id)).rejects.toThrow();
+    vi.stubEnv('FIVETRAN_API_KEY', 'test-key');
+    vi.stubEnv('FIVETRAN_API_SECRET', 'test-secret');
+    vi.stubEnv('FIVETRAN_DESTINATION_GROUP_ID', 'group-a');
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json({ data: {
+      id: 'remote-a', group_id: 'group-a', service: 'facebook_ads', schema: fivetranInstagramSchema(connection.id), paused: false,
+      status: { setup_state: 'connected', sync_state: 'scheduled', is_historical_sync: false },
+      config: { sync_mode: 'SpecificAccounts', accounts: ['555'] },
+    } })).mockResolvedValueOnce(new Response(null, { status: 204 }));
+    vi.stubGlobal('fetch', fetch);
+    try { await expect(storage.deleteSpendSourceWithRecords('a', saved.id, 'ga4')).resolves.toBe(true); }
+    finally { vi.unstubAllGlobals(); }
+    expect(fetch.mock.calls.map(([, options]) => options.method)).toEqual(['GET', 'DELETE']);
+    const after = await inventory();
+    expect(after.spend_records).toEqual(before.spend_records);
+    expect(after.instagram_connections).toEqual(before.instagram_connections.filter((row: any) => row.campaign_id !== 'a'));
+    expect(after.campaigns).toEqual(before.campaigns);
+    expect(await storage.getSpendTotalForRange('a', '2026-12-03', '2026-12-04', 'ga4')).toMatchObject({ totalSpend: 0 });
   });
   it('rolls back replacement when a record fails validation', async () => {
     const before = await inventory(); await expect(storage.replaceSpendSourceWithRecords('a', 'source-a', 'ad_platforms', 'ga4', source,

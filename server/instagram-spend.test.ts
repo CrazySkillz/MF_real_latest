@@ -130,6 +130,7 @@ describe('Meta report link import', () => {
     { type: 'scheduled email', input: scheduledLink, expected: scheduledLink },
     { type: 'GMX email', input: gmx + scheduledLink, expected: scheduledLink },
     { type: 'GMX email with an encoded link', input: gmx + encodeURIComponent(scheduledLink), expected: scheduledLink },
+    { type: 'GMX email with an encoded query', input: gmx + scheduledLink.replace(/\?.+$/, query => encodeURIComponent(query)), expected: scheduledLink },
   ])('imports daily Instagram spend from a $type link without refreshing GA4', async ({ input, expected }) => {
     vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-08T11:00:00Z'));
     const fetch = vi.fn(async () => new Response(csv, { headers: { 'content-type': 'text/csv' } }));

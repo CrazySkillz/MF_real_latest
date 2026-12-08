@@ -21,6 +21,7 @@ describe('Instagram spend desktop setup', () => {
     holdStatus?: boolean;
     holdPreview?: boolean;
     fivetranPending?: boolean;
+    savedPending?: boolean;
     previewFailure?: 'failed' | 'malformed';
   } = {}) {
     const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, serviceWorkers: 'block' }), page = await context.newPage();
@@ -48,7 +49,11 @@ describe('Instagram spend desktop setup', () => {
       if (url.pathname.endsWith('/instagram-spend') && request.method() === 'GET') {
         await statusGate;
         return reply({ connected, accountName: 'Coffee ads', source: edit ? { id: 'source', mappingConfig: mapping } : null,
-          ...(options.fivetranPending ? { provider: 'fivetran', accountId: '123', fivetranAvailable: true } : {}) });
+          ...(options.fivetranPending ? { provider: 'fivetran', accountId: '123', fivetranAvailable: true } : {}),
+          ...(options.savedPending ? { pendingSource: { id: 'recent-source', mappingConfig: JSON.stringify({
+            ...JSON.parse(mapping), historyLoading: true, recentStartDate: '2026-12-03', recentEndDate: '2026-12-04',
+            selectedCampaigns: [{ id: '11', name: 'Coffee', spend: 1.92 }],
+          }) } } : {}) });
       }
       if (url.pathname.endsWith('/instagram-spend/account')) {
         writes.push({ path: url.pathname, method: request.method(), body: request.postDataJSON() });
@@ -106,6 +111,16 @@ describe('Instagram spend desktop setup', () => {
         { body: { selectedCampaignIds: ['11'], importRecent: true } },
       ]);
       await browserExpect.poll(() => f.page.evaluate(() => (window as any).saved)).toBe(true);
+    } finally { await f.close(); }
+  });
+
+  it('shows the saved recent dates while the Instagram preview refreshes', async () => {
+    const f = await fixture(false, true, true, { fivetranPending: true, savedPending: true, holdPreview: true });
+    try {
+      await f.page.getByText('Instagram', { exact: true }).click();
+      await browserExpect(f.page.getByText(/Recent Instagram spend received/)).toContainText('2026-12-03 – 2026-12-04');
+      await browserExpect(f.page.getByText('Selected recent spend received:')).toContainText('€1.92');
+      expect(f.writes).toEqual([]);
     } finally { await f.close(); }
   });
 

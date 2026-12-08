@@ -15,6 +15,8 @@ type SavedMapping = Omit<Preview, 'campaigns'> & {
   adAccountName?: string;
   selectedCampaignIds: string[];
   selectedCampaigns?: Preview['campaigns'];
+  recentStartDate?: string;
+  recentEndDate?: string;
 };
 
 function readSavedMapping(config?: string | null): SavedMapping | null {
@@ -63,7 +65,11 @@ export function InstagramSpendSetup({ campaignId, sourceId, initialMappingConfig
   const authorizedAccounts = pending?.accounts || [];
   const preview = !pending || (loadedPreview?.accountChange?.accountId === accountId && loadedPreview.accountChange.authorization === pending.authorization)
     ? loadedPreview : null;
-  const savedPreview = savedMapping?.selectedCampaigns ? { ...savedMapping, campaigns: savedMapping.selectedCampaigns } : null;
+  const savedPreview = savedMapping?.selectedCampaigns ? {
+    ...savedMapping, campaigns: savedMapping.selectedCampaigns,
+    startDate: savedMapping.historyLoading ? savedMapping.recentStartDate ?? '' : savedMapping.startDate,
+    endDate: savedMapping.historyLoading ? savedMapping.recentEndDate ?? '' : savedMapping.endDate,
+  } : null;
   const details = preview ?? (!pending && isValidPreview(savedPreview) ? savedPreview : null);
   const savedVisibleIds = (savedMapping?.selectedCampaignIds ?? []).filter(id => preview?.campaigns.some(c => c.id === id));
   const selectionChanged = selected.length !== savedVisibleIds.length || selected.some(id => !savedVisibleIds.includes(id));
@@ -104,7 +110,7 @@ export function InstagramSpendSetup({ campaignId, sourceId, initialMappingConfig
   async function loadSetup() {
     const data = await loadStatus();
     if (data.conflict) return;
-    if ((sourceId || data.source) && data.connected) await loadPreview();
+    if (((sourceId || data.source) && data.connected) || data.pendingSource) await loadPreview();
     else if (!sourceId && !data.source && data.provider === 'fivetran' && data.accountId) await checkFivetranCampaigns();
   }
   useEffect(() => {

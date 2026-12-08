@@ -30,7 +30,7 @@ import multer from "multer";
 import { aggregateCsvRevenueRows, aggregateCsvSpendRows, findInvalidGa4CsvRevenueAmountRows, findInvalidGa4CsvRevenueDateRows, isSupportedGa4CsvRevenueAmount, isSupportedGa4CsvRevenueDate, GA4_CSV_MAX_REVENUE_TOTAL, normalizeFinancialSourceDateKey, parseCsvText } from "./utils/csv";
 import { INSTAGRAM_SPEND_EMAIL_PATH, INSTAGRAM_SPEND_EMAIL_SOURCE_PREFIX, InstagramSpendEmailError, instagramSpendEmailBinding, instagramSpendEmailRouting, instagramSpendReportBinding, readInstagramSpendEmailReport } from "./utils/instagram-spend-email";
 import { activateFivetranInstagram, fivetranInstagramCallbackPath, fivetranInstagramContract, fivetranInstagramEnabled,
-  FivetranInstagramError, getFivetranInstagramPreview, getFivetranInstagramReport, provisionFivetranInstagram } from './services/fivetran-instagram-spend';
+  FivetranInstagramError, getFivetranInstagramPreview, getFivetranInstagramReport, provisionFivetranInstagram, readPendingFivetranSpend } from './services/fivetran-instagram-spend';
 import { downloadMetaSpendReport } from "./services/meta-spend-report";
 import { readResendSpendEmail, verifyResendSpendWebhook } from "./services/resend-spend-email";
 import { inspectGa4CsvRevenueDamage } from "./utils/csv-revenue-damage-inventory";
@@ -1731,15 +1731,21 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const campaign = await storage.getCampaign(campaignId);
       if (!campaign) return res.status(404).json({ success: false, error: "Campaign not found" });
       const completedDayEndDate = getReportingDateWindow(1, (campaign as any)?.reportingTimeZone).endDate;
-      const [completedBreakdown, latestBreakdown] = await Promise.all([
+      const [completedBreakdown, latestBreakdown, recentInstagramSource] = await Promise.all([
         storage.getSpendBreakdownBySource(campaignId, "1900-01-01", completedDayEndDate, "ga4"),
         storage.getSpendBreakdownBySource(campaignId, "1900-01-01", "2999-12-31", "ga4"),
+        storage.getPendingFivetranSpendSource(campaignId),
       ]);
+      const pendingInstagram = readPendingFivetranSpend(recentInstagramSource);
       const completedBySource = new Map(completedBreakdown.map((row: any) => [String(row?.sourceId || ""), Number(row?.spend || 0)]));
       const latestBySource = new Map(latestBreakdown.map((row: any) => [String(row?.sourceId || ""), Number(row?.spend || 0)]));
       res.json({
         success: true,
         completedDayEndDate,
+        ...(pendingInstagram ? { recentInstagramSpend: {
+          amount: pendingInstagram.amount, currency: pendingInstagram.currency,
+          startDate: pendingInstagram.recentStartDate, endDate: pendingInstagram.recentEndDate,
+        } } : {}),
         sources: sources.map((source: any) => {
           const sourceId = String(source?.id || "");
           const pendingCompletedDay = !completedBySource.has(sourceId) && latestBySource.has(sourceId);
@@ -4924,6 +4930,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!error) throw lookupError;
       res.status(503).json({ success: false, error: "Import status could not be checked. Please retry." });
       return true;
+    }
+    if (request.kind === "spend" && request.sourceType === "ad_platforms" && req.body?.importRecent === true) {
+      const pending = readPendingFivetranSpend(source);
+      if (pending) {
+        res.json({ success: true, alreadySaved: true, sourceId: source.id, historyLoading: true });
+        return true;
+      }
     }
     if (source && source.isActive !== false && source.sourceType === request.sourceType
       && String(source.platformContext || "ga4") === "ga4") {
@@ -24373,7 +24386,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         && connection.sourceContractVersion === 'ga4_instagram_spend_v1' && connection.publisherPlatformFilter === 'instagram'
         && !!connection.expiresAt && new Date(connection.expiresAt).getTime() > Date.now());
       if (sources.length > 1) throw new Error('Multiple Instagram spend sources require review');
+      const pendingSource = fivetran && !sources.length ? await storage.getPendingFivetranSpendSource(req.params.id) : undefined;
       res.json({ connected, accountName: connected ? connection?.adAccountName : null, accountId: connected || fivetran ? connection?.adAccountId : null,
+        ...(pendingSource ? { pendingSource: { id: pendingSource.id, mappingConfig: pendingSource.mappingConfig } } : {}),
         source: sources[0] ? { id: sources[0].id, mappingConfig: sources[0].mappingConfig } : null,
         conflict: !!connection && !connection.spendOnly, ...(fivetranInstagramEnabled() ? { fivetranAvailable: true } : {}),
         ...(fivetran ? { provider: 'fivetran' } : {}) });
@@ -24532,8 +24547,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
     if (fivetran) {
       if (change) throw new Error('Use Connect Meta to manage this ad account.');
       const window = { startDate, endDate, currency: campaign.currency, timeZone: campaign.reportingTimeZone || 'UTC' };
-      const report = allowRecentPreview && !source
-        ? await getFivetranInstagramPreview(connection, window)
+      const report = allowRecentPreview && (!source || readPendingFivetranSpend(source))
+        ? await getFivetranInstagramPreview(connection, { ...window, selectedCampaignIds })
         : await getFivetranInstagramReport(connection, { ...window, selectedCampaignIds });
       return { connection, report, ga4Connection: ga4[0], replacementConnection: undefined };
     }
@@ -24559,7 +24574,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!campaign) return;
       const sources = (await storage.getSpendSources(campaign.id, 'ga4')).filter(s => s.isActive !== false && s.sourceType === 'ad_platforms' && JSON.parse(s.mappingConfig || '{}').platform === 'instagram');
       if (sources.length > 1) throw new Error('Multiple Instagram spend sources require review');
-      const source = sources[0];
+      const source = sources[0] ?? await storage.getPendingFivetranSpendSource(campaign.id);
       let change;
       if (req.body?.accountChange !== undefined) {
         const accountChange = instagramSpendAccountChangeSchema.parse(req.body.accountChange);
@@ -24577,8 +24592,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const campaign = await ensureCampaignAccess(req as any, res as any, req.params.id);
       if (!campaign) return;
       const input = z.object({ sourceId: z.string().min(1).optional(), selectedCampaignIds: z.array(z.string().regex(/^\d+$/)).max(200), expectedSourceMappingConfig: z.string().optional(),
-        accountChange: instagramSpendAccountChangeSchema.optional() }).parse(req.body);
+        accountChange: instagramSpendAccountChangeSchema.optional(), importRecent: z.literal(true).optional() }).parse(req.body);
       const refreshWriteInput = getInternalGA4RefreshWriteInput(req);
+      const scheduledRead = isInternalAutoRefreshRequest(req);
       if (!input.selectedCampaignIds.length && (!input.sourceId || !input.expectedSourceMappingConfig || input.accountChange || req.headers?.['x-import-request-id'] !== undefined)) {
         throw new Error('Select at least one Instagram campaign unless clearing the saved spend source.');
       }
@@ -24587,26 +24603,52 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       if (refreshWriteInput.refreshScope && (!input.sourceId || input.expectedSourceMappingConfig === undefined)) throw new Error('GA4_REFRESH_TARGET_SCOPE_CHANGED');
       if (refreshWriteInput.refreshScope) await storage.writeWithGA4RefreshOwnership(refreshWriteInput.refreshScope, async () => {});
-      const source = input.sourceId ? await storage.getSpendSource(campaign.id, input.sourceId, 'ga4') : null;
-      if (input.sourceId && (!source || source.isActive === false || source.sourceType !== 'ad_platforms' || JSON.parse(source.mappingConfig || '{}').platform !== 'instagram')) return res.status(404).json({ error: 'Instagram spend source not found' });
+      let source = input.sourceId ? await storage.getSpendSource(campaign.id, input.sourceId, 'ga4') : undefined;
+      if (!source && input.sourceId) {
+        const pending = await storage.getPendingFivetranSpendSource(campaign.id);
+        if (pending?.id === input.sourceId) source = pending;
+      }
+      const pending = readPendingFivetranSpend(source);
+      if (input.sourceId && (!source || (!pending && source.isActive === false) || source.sourceType !== 'ad_platforms' ||
+          JSON.parse(source.mappingConfig || '{}').platform !== 'instagram')) return res.status(404).json({ error: 'Instagram spend source not found' });
       if (input.expectedSourceMappingConfig !== undefined && source?.mappingConfig !== input.expectedSourceMappingConfig) throw new Error('Instagram spend source changed. Reopen setup.');
-      if (refreshWriteInput.refreshScope && JSON.stringify(JSON.parse(source!.mappingConfig || '{}').selectedCampaignIds) !== JSON.stringify(input.selectedCampaignIds)) throw new Error('GA4_REFRESH_TARGET_SCOPE_CHANGED');
-      if (req.headers?.['x-import-request-id'] !== undefined && await prepareGa4FinancialImport(req, res, 'spend', 'ad_platforms', 'ga4', input.sourceId)) return;
+      if (pending && (input.accountChange || !input.selectedCampaignIds.length)) throw new Error('Select at least one Instagram campaign.');
+      if (scheduledRead && source && (input.expectedSourceMappingConfig === undefined ||
+          JSON.stringify(JSON.parse(source.mappingConfig || '{}').selectedCampaignIds) !== JSON.stringify(input.selectedCampaignIds))) {
+        throw new Error('GA4_REFRESH_TARGET_SCOPE_CHANGED');
+      }
+      if (req.headers?.['x-import-request-id'] !== undefined && await prepareGa4FinancialImport(req, res, 'spend', 'ad_platforms', 'ga4', source?.id)) return;
       const change = input.accountChange ? { ...input.accountChange, req } : undefined;
-      const { connection, report, ga4Connection, replacementConnection } = await loadInstagramSpendReport(campaign, source, input.selectedCampaignIds, change);
-      if ('historyLoading' in report) throw new Error('Instagram spend is still syncing.');
+      const result = await loadInstagramSpendReport(campaign, source, input.selectedCampaignIds, change, !!pending || !!input.importRecent)
+        .catch(error => {
+          if (scheduledRead && source && JSON.parse(source.mappingConfig || '{}').provider === 'fivetran'
+              && error instanceof FivetranInstagramError && error.waitingForSync) return null;
+          throw error;
+        });
+      if (!result) return res.json({ success: true, sourceId: source!.id, retained: true });
+      const { connection, report, ga4Connection, replacementConnection } = result;
+      const historyLoading = 'historyLoading' in report;
+      const amount = historyLoading ? report.recentAmount : report.amount;
+      if (amount === undefined) {
+        if (scheduledRead && pending) return res.json({ success: true, sourceId: source!.id, retained: true, historyLoading: true });
+        throw new Error('Recent spend for these Instagram campaigns is still syncing.');
+      }
       const spendAccount = replacementConnection || connection;
       const mappingConfig = JSON.stringify({ platform: 'instagram', platformContext: 'ga4', version: 1, publisherPlatform: 'instagram',
         ...(connection.method === 'fivetran' ? { provider: 'fivetran' } : {}),
         connectionId: connection.id, adAccountId: spendAccount.adAccountId,
         adAccountName: 'accountName' in report ? report.accountName : spendAccount.adAccountName, selectedCampaignIds: input.selectedCampaignIds,
-        selectedCampaigns: report.campaigns.filter(c => input.selectedCampaignIds.includes(c.id)), startDate: report.startDate, endDate: report.endDate,
-        currency: report.currency, timeZone: report.timeZone, amount: report.amount,
+        selectedCampaigns: report.campaigns.filter(c => input.selectedCampaignIds.includes(c.id)),
+        startDate: historyLoading ? (source ? JSON.parse(source.mappingConfig || '{}').startDate : String(ga4Connection.importStartDate).slice(0, 10)) : report.startDate,
+        endDate: report.endDate, currency: report.currency, timeZone: report.timeZone, amount,
+        ...(historyLoading ? { historyLoading: true, recentStartDate: report.startDate, recentEndDate: report.endDate } : {}),
         fetchedAt: 'syncedAt' in report ? report.syncedAt : new Date().toISOString() });
       const saved = await storage.replaceSpendSourceWithRecords(campaign.id, source?.id || null, 'ad_platforms', 'ga4', {
         ...((req as any)._ga4FinancialImport ? { id: (req as any)._ga4FinancialImport.id } : {}), campaignId: campaign.id, sourceType: 'ad_platforms', platformContext: 'ga4', displayName: 'Instagram',
-        currency: report.currency, mappingConfig, isActive: true,
-      }, report.records.map(record => ({ ...record, campaignId: campaign.id, sourceType: 'ad_platforms' })), source?.mappingConfig, { ...refreshWriteInput, instagramSpend: { campaign, connection, ga4Connection, replacementConnection } });
+        currency: report.currency, mappingConfig, isActive: !historyLoading,
+      }, historyLoading ? [] : report.records.map(record => ({ ...record, campaignId: campaign.id, sourceType: 'ad_platforms' })),
+      source?.mappingConfig, { ...refreshWriteInput, instagramSpend: { campaign, connection, ga4Connection, replacementConnection, historyLoading, expectedPending: !!pending } });
+      if (historyLoading) return res.json({ success: true, sourceId: saved.id, totalSpend: amount, currency: report.currency, historyLoading: true });
       let derivedValuesUpdated = true;
       if (!refreshWriteInput.refreshScope) {
         try { await recalcCampaignSpend(campaign.id); await recomputeGA4SpendBeforeResponse(campaign.id); } catch { derivedValuesUpdated = false; }

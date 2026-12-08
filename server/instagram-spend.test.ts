@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { assertGA4InsightsFinancialCurrencyScope } from '../shared/ga4-insights';
 import { decryptString, encryptString } from './utils/tokenVault';
 import { downloadMetaSpendReport } from './services/meta-spend-report';
-import { fivetranInstagramCallbackPath, fivetranInstagramContract, FivetranInstagramError } from './services/fivetran-instagram-spend';
+import { fivetranInstagramCallbackPath, fivetranInstagramContract, FivetranInstagramError, readPendingFivetranSpend } from './services/fivetran-instagram-spend';
 import { INSTAGRAM_SPEND_EMAIL_SOURCE_PREFIX, InstagramSpendEmailError, instagramSpendReportBinding, readInstagramSpendEmailReport } from './utils/instagram-spend-email';
 
 const input = { adAccountId: '123', startDate: '2026-11-01', endDate: '2026-11-02', currency: 'EUR', timeZone: 'Europe/London', selectedCampaignIds: ['11'] };
@@ -87,7 +87,7 @@ function routeFixture() {
   const handlers: Record<string, any> = {}, campaign = { id: 'campaign-a', ownerId: 'owner-a', currency: 'EUR', reportingTimeZone: 'Europe/London', status: 'active' };
   const connection = { id: 'connection-a', campaignId: campaign.id, spendOnly: true, method: 'oauth', accessToken: 'secret', sourceContractVersion: 'ga4_instagram_spend_v1', publisherPlatformFilter: 'instagram', adAccountId: '123', expiresAt: new Date('2030-01-01') };
   const storage: any = { getInstagramConnection: vi.fn(async () => connection), getGA4Connections: vi.fn(async () => [{ isActive: true, propertyId: '123', importStartDate: '2025-11-03' }]),
-    getSpendSources: vi.fn(async () => []), getSpendSource: vi.fn(async () => null), replaceSpendSourceWithRecords: vi.fn(async () => ({ id: 'source-a' })), writeWithGA4RefreshOwnership: vi.fn(), disconnectInstagramSpend: vi.fn(), saveInstagramSpendConnection: vi.fn(),
+    getSpendSources: vi.fn(async () => []), getSpendSource: vi.fn(async () => null), getPendingFivetranSpendSource: vi.fn(async () => undefined), replaceSpendSourceWithRecords: vi.fn(async () => ({ id: 'source-a' })), writeWithGA4RefreshOwnership: vi.fn(), disconnectInstagramSpend: vi.fn(), saveInstagramSpendConnection: vi.fn(),
     importInstagramSpendEmail: vi.fn(async () => ({ sourceId: 'source-a', totalSpend: 1.92, updatedDays: 2 })) };
   const report = { amount: 12.3, currency: 'EUR', timeZone: 'Europe/London', startDate: '2025-11-03', endDate: '2026-11-02', campaigns: [{ id: '11', name: 'Coffee', spend: 12.3 }], records: [{ date: '2026-11-01', spend: '12.30', currency: 'EUR' }] };
   const provider = vi.fn(async (_input: Parameters<MetaGraphAPIClient['getInstagramSpendReport']>[0]) => report), recalc = vi.fn(), recompute = vi.fn();
@@ -97,8 +97,10 @@ function routeFixture() {
   const app = Object.fromEntries(['get', 'post', 'delete'].map(method => [method, (url: string, ...callbacks: any[]) => { handlers[`${method} ${url}`] = callbacks.at(-1); }]));
   const getActorId = vi.fn(() => 'owner-a');
   const fivetranReport = vi.fn(async () => ({ ...report, accountName: 'Meta account', syncedAt: '2026-11-02T10:00:00Z' }));
+  const fivetranPreview = vi.fn(async (): Promise<any> => fivetranReport());
   const deps: any = { app, storage, z, ensureCampaignAccess: access, importRateLimiter: null, oauthRateLimiter: null, requireCampaignAccessParamId: null,
-    getInternalGA4RefreshWriteInput: metadata, getReportingDateWindow: () => ({ endDate: '2026-11-02' }), getActorId,
+    getInternalGA4RefreshWriteInput: metadata, isInternalAutoRefreshRequest: () => 'refreshScope' in metadata(),
+    readPendingFivetranSpend, getFivetranInstagramPreview: fivetranPreview, getReportingDateWindow: () => ({ endDate: '2026-11-02' }), getActorId,
     fivetranInstagramCallbackPath, fivetranInstagramContract, FivetranInstagramError, fivetranInstagramEnabled: () => false,
     getFivetranInstagramReport: fivetranReport,
     downloadMetaSpendReport, INSTAGRAM_SPEND_EMAIL_SOURCE_PREFIX, InstagramSpendEmailError, instagramSpendReportBinding, readInstagramSpendEmailReport,
@@ -110,7 +112,7 @@ function routeFixture() {
     await handlers[`${method} /api/campaigns/:id/ga4/instagram-spend${path}`]({ params: { id: campaign.id }, body, headers: {} }, res); return res;
   }
   const authorize = () => encryptString(JSON.stringify(pending));
-  return { handlers, storage, provider, recalc, recompute, access, metadata, campaign, connection, report, invoke, pending, account, authorize, getActorId, fivetranReport };
+  return { handlers, storage, provider, recalc, recompute, access, metadata, campaign, connection, report, invoke, pending, account, authorize, getActorId, fivetranReport, fivetranPreview };
 }
 
 describe('Meta report link import', () => {
@@ -179,6 +181,41 @@ describe('Meta report link import', () => {
   });
 });
 describe('Instagram spend lifecycle routes', () => {
+  it('saves verified recent spend, retains it when rows are unavailable, then promotes the same source on scheduled refresh', async () => {
+    const f = routeFixture();
+    Object.assign(f.connection, { method: 'fivetran', sourceContractVersion: fivetranInstagramContract, accessToken: null });
+    const recent = { historyLoading: true, recentAmount: 1.92, currency: 'EUR', timeZone: 'Europe/London',
+      startDate: '2026-10-29', endDate: '2026-10-30', campaigns: [{ id: '11', name: 'Coffee', spend: 1.92 }] };
+    f.fivetranPreview.mockResolvedValue(recent);
+    const response = await f.invoke('/process', { selectedCampaignIds: ['11'], importRecent: true });
+    expect(response.data).toMatchObject({ success: true, sourceId: 'source-a', totalSpend: 1.92, historyLoading: true });
+    const staged = f.storage.replaceSpendSourceWithRecords.mock.calls[0];
+    const mappingConfig = staged[4].mappingConfig;
+    expect(staged[4].isActive).toBe(false);
+    expect(staged[5]).toEqual([]);
+    expect(JSON.parse(mappingConfig)).toMatchObject({ startDate: '2025-11-03', recentStartDate: '2026-10-29', recentEndDate: '2026-10-30' });
+    expect(f.recalc).not.toHaveBeenCalled();
+    expect(f.recompute).not.toHaveBeenCalled();
+
+    f.storage.getPendingFivetranSpendSource.mockResolvedValue({ ...staged[4], id: 'source-a' });
+    const scope = { campaignId: 'campaign-a', work: { id: 'work', leaseToken: 'private' } };
+    f.metadata.mockReturnValue({ refreshScope: scope });
+    const input = { sourceId: 'source-a', expectedSourceMappingConfig: mappingConfig, selectedCampaignIds: ['11'] };
+    f.fivetranPreview.mockResolvedValueOnce({ ...recent, recentAmount: undefined });
+    expect((await f.invoke('/process', input)).data).toMatchObject({ retained: true, historyLoading: true });
+    expect(f.storage.replaceSpendSourceWithRecords).toHaveBeenCalledTimes(1);
+
+    f.fivetranPreview.mockResolvedValue(await f.fivetranReport());
+    expect((await f.invoke('/process', input)).data).toMatchObject({ sourceId: 'source-a', totalSpend: 12.3 });
+    const promoted = f.storage.replaceSpendSourceWithRecords.mock.calls[1];
+    expect(promoted[1]).toBe('source-a');
+    expect(promoted[4].isActive).toBe(true);
+    expect(promoted[5]).toMatchObject([{ spend: '12.30' }]);
+    expect(promoted[6]).toBe(mappingConfig);
+    expect(promoted[7]).toMatchObject({ refreshScope: scope, instagramSpend: { expectedPending: true } });
+    expect(f.recompute).not.toHaveBeenCalled();
+  });
+
   it('updates the authorized Fivetran source through the existing owned financial refresh', async () => {
     const f = routeFixture();
     Object.assign(f.connection, { method: 'fivetran', sourceContractVersion: fivetranInstagramContract,

@@ -20,6 +20,7 @@ describe('Instagram spend desktop setup', () => {
   async function fixture(edit = false, connected = false, authorizeSavedAccount = true, options: {
     holdStatus?: boolean;
     holdPreview?: boolean;
+    fivetranPending?: boolean;
     previewFailure?: 'failed' | 'malformed';
   } = {}) {
     const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, serviceWorkers: 'block' }), page = await context.newPage();
@@ -46,13 +47,15 @@ describe('Instagram spend desktop setup', () => {
       }
       if (url.pathname.endsWith('/instagram-spend') && request.method() === 'GET') {
         await statusGate;
-        return reply({ connected, accountName: 'Coffee ads', source: edit ? { id: 'source', mappingConfig: mapping } : null });
+        return reply({ connected, accountName: 'Coffee ads', source: edit ? { id: 'source', mappingConfig: mapping } : null,
+          ...(options.fivetranPending ? { provider: 'fivetran', accountId: '123', fivetranAvailable: true } : {}) });
       }
       if (url.pathname.endsWith('/instagram-spend/account')) {
         writes.push({ path: url.pathname, method: request.method(), body: request.postDataJSON() });
         reconnected = connected = true;
         return reply({ success: true });
       }
+      if (options.fivetranPending && url.pathname.endsWith('/instagram-spend/fivetran/activate')) return reply({ success: true });
       if (url.pathname.endsWith('/instagram-spend/preview')) {
         const body = request.postDataJSON();
         previews.push(body);
@@ -61,9 +64,11 @@ describe('Instagram spend desktop setup', () => {
         const campaigns = body.accountChange?.accountId === '456' ? [{ id: '44', name: 'Different account campaign', spend: 4 }]
           : reconnected ? [{ id: '33', name: 'New campaign', spend: 3 }]
           : [{ id: '11', name: 'Coffee', spend: 12.3 }, { id: '22', name: 'Other', spend: 2 }];
+        if (options.fivetranPending) return reply({ campaigns: [{ id: '11', name: 'Coffee', spend: 1.92 }],
+          currency: 'EUR', startDate: '2026-12-03', endDate: '2026-12-04', timeZone: 'Europe/London', historyLoading: true });
         return reply({ campaigns: options.previewFailure === 'malformed' ? [null] : campaigns, currency: 'EUR', startDate: '2025-12-01', endDate: '2026-12-01', timeZone: 'Europe/London' });
       }
-      if (url.pathname.endsWith('/instagram-spend/process') || request.method() === 'DELETE') { writes.push({ path: url.pathname, method: request.method(), body: request.postDataJSON() }); return reply({ success: true }); }
+      if (url.pathname.endsWith('/instagram-spend/process') || request.method() === 'DELETE') { writes.push({ path: url.pathname, method: request.method(), body: request.postDataJSON() }); return reply({ success: true, ...(options.fivetranPending ? { historyLoading: true } : {}) }); }
       if (request.method() !== 'GET') { errors.push('Unexpected mutation: ' + url.pathname); return route.abort(); }
       if (url.pathname.endsWith('/spend-sources')) return reply({ success: true, sources: [] });
       if (url.pathname.endsWith('/status')) return reply({ connected: false });
@@ -87,6 +92,23 @@ describe('Instagram spend desktop setup', () => {
       await f.page.getByRole('button', { name: 'Back', exact: true }).click(); await browserExpect(f.page.getByText('Google Ads', { exact: true })).toBeVisible(); expect(f.writes).toEqual([]);
     } finally { await f.close(); }
   });
+  it('imports verified recent spend while full history is still loading', async () => {
+    const f = await fixture(false, true, true, { fivetranPending: true });
+    try {
+      await f.page.getByText('Instagram', { exact: true }).click();
+      await browserExpect(f.page.getByText('Coffee', { exact: true })).toBeVisible();
+      const button = f.page.getByRole('button', { name: 'Import recent spend' });
+      await browserExpect(button).toBeDisabled();
+      await f.page.getByRole('checkbox').click();
+      await browserExpect(f.page.getByText('Selected recent spend received:')).toContainText('€1.92');
+      await button.click();
+      await browserExpect.poll(() => f.writes).toMatchObject([
+        { body: { selectedCampaignIds: ['11'], importRecent: true } },
+      ]);
+      await browserExpect.poll(() => f.page.evaluate(() => (window as any).saved)).toBe(true);
+    } finally { await f.close(); }
+  });
+
   it('opens with saved details and reveals the connection controls together while campaigns load automatically', async () => {
     const f = await fixture(true, true, true, { holdStatus: true, holdPreview: true });
     try {

@@ -22,6 +22,7 @@ describe("owned financial scheduler integration", () => {
     vi.spyOn(storage, "getCampaigns").mockImplementation(async () => { throw new Error("must not scan other campaigns"); });
     vi.spyOn(storage, "getRevenueSources").mockResolvedValue([]);
     vi.spyOn(storage, "getSpendSources").mockResolvedValue([]);
+    vi.spyOn(storage, "getPendingFivetranSpendSource").mockResolvedValue(undefined);
     vi.spyOn(storage, "getGA4Connections").mockResolvedValue([{ propertyId: "123", isActive: true }] as any);
   });
   afterEach(() => {
@@ -43,6 +44,22 @@ describe("owned financial scheduler integration", () => {
     const result = await run(); expect(result).toMatchObject({ providerJobsAttempted: 1, providerJobsSucceeded: 1, campaignErrors: 0 });
     expect(fetch).toHaveBeenCalledTimes(1); expect(fetch.mock.calls[0][0]).toContain('/ga4/instagram-spend/process');
     expect(storage.getCampaigns).not.toHaveBeenCalled();
+  });
+
+  it("refreshes the saved pending Instagram source under the same schedule and lease", async () => {
+    const mappingConfig = JSON.stringify({ platform: 'instagram', provider: 'fivetran', selectedCampaignIds: ['11'], historyLoading: true });
+    vi.mocked(storage.getPendingFivetranSpendSource).mockResolvedValue({ id: 'recent-ig', campaignId: campaign.id,
+      sourceType: 'ad_platforms', platformContext: 'ga4', mappingConfig, isActive: false } as any);
+    const fetch = vi.fn(async (_url, options) => {
+      expect(JSON.parse(options.body)).toEqual({ sourceId: 'recent-ig', selectedCampaignIds: ['11'], expectedSourceMappingConfig: mappingConfig });
+      expect(JSON.parse(options.headers['x-internal-ga4-refresh-scope'])).toEqual(scope);
+      return Response.json({ success: true, totalSpend: 1.92, historyLoading: true });
+    });
+    vi.stubGlobal('fetch', fetch);
+    expect(await run()).toMatchObject({ providerJobsAttempted: 1, providerJobsSucceeded: 0, campaignErrors: 0 });
+    expect(storage.getPendingFivetranSpendSource).toHaveBeenCalledWith(campaign.id);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch.mock.calls[0][0]).toContain('/ga4/instagram-spend/process');
   });
 
   it("transports ownership and exact source state for all internal financial routes", async () => {

@@ -7299,6 +7299,11 @@ export default function GA4Metrics() {
                               {renderFinancialValue(financialDailySnapshotLoading, overviewFinancialSpendAvailable, formatMoney(overviewFinancialSpend))}
                             </p>
                             <div className="mt-2 min-h-4 text-xs">
+                              {spendSourcesResp?.recentInstagramSpend?.currency === campaignCurrency && (
+                                <p className="mb-1 text-muted-foreground" data-testid="ga4-recent-instagram-spend">
+                                  Recent Instagram spend {formatMoney(spendSourcesResp.recentInstagramSpend.amount)} · {spendSourcesResp.recentInstagramSpend.startDate} – {spendSourcesResp.recentInstagramSpend.endDate}. Full history pending.
+                                </p>
+                              )}
                               {spendSourcesUnavailable ? (
                                 <p className="text-destructive">Sources unavailable</p>
                               ) : spendSourcesCount > 0 && (

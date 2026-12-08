@@ -18,7 +18,7 @@ export const fivetranInstagramCallbackPath = '/api/auth/fivetran/instagram/callb
 
 export type FivetranInstagramScope = { id: string; adAccountId: string; fivetranConnectionId?: string | null };
 export class FivetranInstagramError extends Error {
-  constructor(message: string, public readonly status = 409) { super(message); }
+  constructor(message: string, public readonly status = 409, public readonly waitingForSync = false) { super(message); }
 }
 
 export function fivetranInstagramEnabled() {
@@ -260,6 +260,24 @@ async function readWarehouse(scope: FivetranInstagramScope, startDate: string, e
 
 type SpendWindow = { currency: string; timeZone: string; startDate: string; endDate: string };
 
+const pendingSpendMapping = z.object({
+  platform: z.literal('instagram'), provider: z.literal('fivetran'), platformContext: z.literal('ga4'),
+  historyLoading: z.literal(true), connectionId: z.string().min(1), adAccountId: z.string().regex(accountIdFormat),
+  amount: z.number().finite().nonnegative(), currency: z.string().regex(/^[A-Z]{3}$/),
+  selectedCampaignIds: z.array(z.string().regex(accountIdFormat)).min(1).max(200),
+  recentStartDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), recentEndDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+});
+
+export function readPendingFivetranSpend(source: {
+  isActive: boolean; sourceType: string; platformContext?: string | null; mappingConfig?: string | null;
+} | null | undefined) {
+  if (!source || source.isActive !== false || source.sourceType !== 'ad_platforms' || source.platformContext !== 'ga4') return;
+  try {
+    const mapping = pendingSpendMapping.safeParse(JSON.parse(source.mappingConfig || '{}'));
+    if (mapping.success && mapping.data.recentStartDate <= mapping.data.recentEndDate) return mapping.data;
+  } catch { /* An unrelated legacy source may have invalid configuration. */ }
+}
+
 function verifyAccount(account: { currency: string; timezone_name: string } | undefined, { currency, timeZone }: SpendWindow) {
   let matchesTimeZone = false;
   try {
@@ -271,26 +289,34 @@ function verifyAccount(account: { currency: string; timezone_name: string } | un
   }
 }
 
-export async function getFivetranInstagramPreview(scope: FivetranInstagramScope, window: SpendWindow) {
+export async function getFivetranInstagramPreview(scope: FivetranInstagramScope, window: SpendWindow & { selectedCampaignIds?: string[] }) {
   const remote = await getRemote(scope);
-  if (!remote.status.is_historical_sync || remote.status.setup_state !== 'connected' || remote.paused || remote.failed_at) {
-    return getFivetranInstagramReport(scope, window);
+  if (remote.status.setup_state !== 'connected' || remote.paused) throw new FivetranInstagramError('Reconnect Instagram spend to continue.');
+  if (!remote.status.is_historical_sync) {
+    try { return await getFivetranInstagramReport(scope, window); }
+    catch (error) {
+      if (!(error instanceof FivetranInstagramError && error.waitingForSync)) throw error;
+    }
   }
 
   const recentStart = new Date(`${window.endDate}T00:00:00Z`);
   recentStart.setUTCDate(recentStart.getUTCDate() - 29);
   const recentDate = recentStart.toISOString().slice(0, 10);
   const startDate = window.startDate > recentDate ? window.startDate : recentDate;
-  const preview = { ...window, startDate, historyLoading: true as const, campaigns: [] as Array<{ id: string; name: string; spend: number }> };
+  const preview = { currency: window.currency, timeZone: window.timeZone, startDate, endDate: window.endDate, historyLoading: true as const,
+    campaigns: [] as Array<{ id: string; name: string; spend: number }>, recentAmount: undefined as number | undefined };
   const batch = await readWarehouse(scope, startDate, window.endDate, true);
   if (!batch?.account) return preview;
   verifyAccount(batch.account, window);
-  const observed = normalizeFivetranInstagramReport(batch.rows, { ...window, startDate, accountId: scope.adAccountId });
-  if (!observed.records.length) return preview;
+  const bounds = { ...window, startDate, accountId: scope.adAccountId };
+  const observed = normalizeFivetranInstagramReport(batch.rows, { ...bounds, selectedCampaignIds: undefined });
+  if (!observed.records.length || window.selectedCampaignIds?.some(id => !observed.campaigns.some(campaign => campaign.id === id))) return preview;
 
-  // Return the observed row dates. Missing days may still be syncing.
-  return { ...preview, campaigns: observed.campaigns,
-    startDate: observed.records[0].date, endDate: observed.records[observed.records.length - 1].date };
+  const selected = window.selectedCampaignIds ? normalizeFivetranInstagramReport(batch.rows, bounds) : observed;
+  if (!selected.records.length) return preview;
+  // A date without a committed row is not evidence of zero spend.
+  return { ...preview, campaigns: observed.campaigns, recentAmount: selected.amount,
+    startDate: selected.records[0].date, endDate: selected.records[selected.records.length - 1].date };
 }
 
 export async function getFivetranInstagramReport(scope: FivetranInstagramScope, {
@@ -298,20 +324,21 @@ export async function getFivetranInstagramReport(scope: FivetranInstagramScope, 
 }: SpendWindow & { selectedCampaignIds?: string[] }) {
   const readySync = async () => {
     const remote = await getRemote(scope);
-    if (remote.status.setup_state !== 'connected' || remote.paused || remote.status.is_historical_sync ||
-        remote.status.sync_state === 'syncing' || !remote.succeeded_at || !Number.isFinite(Date.parse(remote.succeeded_at)) ||
+    if (remote.status.setup_state !== 'connected' || remote.paused) throw new FivetranInstagramError('Reconnect Instagram spend to continue.');
+    if (remote.status.is_historical_sync || remote.status.sync_state === 'syncing' || !remote.succeeded_at ||
+        !Number.isFinite(Date.parse(remote.succeeded_at)) ||
         (remote.failed_at && Date.parse(remote.failed_at) >= Date.parse(remote.succeeded_at)) ||
         remote.status.warnings.some(warning => /skip|no data|breakdown|permission/i.test(warning.code + ' ' + warning.message))) {
-      throw new FivetranInstagramError('The Instagram spend sync is pending or incomplete. Try again after a successful Fivetran sync.');
+      throw new FivetranInstagramError('The Instagram spend sync is pending or incomplete. Try again after a successful Fivetran sync.', 409, true);
     }
     return remote.succeeded_at;
   };
   const syncedAt = await readySync();
   const batch = await readWarehouse(scope, startDate, endDate);
-  if (!batch) throw new FivetranInstagramError('Fivetran is still preparing the first Instagram spend report.');
+  if (!batch) throw new FivetranInstagramError('Fivetran is still preparing the first Instagram spend report.', 409, true);
   const { account, rows } = batch;
   verifyAccount(account, { currency, timeZone, startDate, endDate });
-  if (await readySync() !== syncedAt) throw new FivetranInstagramError('The Instagram spend sync changed during import. Try again.');
+  if (await readySync() !== syncedAt) throw new FivetranInstagramError('The Instagram spend sync changed during import. Try again.', 409, true);
   return { ...normalizeFivetranInstagramReport(rows, { accountId: scope.adAccountId, currency, startDate, endDate, selectedCampaignIds }),
     currency, timeZone, startDate, endDate, accountName: String(account.name || scope.adAccountId), syncedAt };
 }

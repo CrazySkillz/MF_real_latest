@@ -1246,9 +1246,12 @@ export async function runDailyAutoRefreshOnce(
         // Ad Platform Spend (Google Ads / Meta) — pull from daily metrics tables
         try {
           const spendSrcs = await storage.getSpendSources(campaignId, guarded ? "ga4" : undefined);
+          const pendingInstagram = await storage.getPendingFivetranSpendSource(campaignId);
+          const refreshSpendSources = Array.isArray(spendSrcs) ? [...spendSrcs] : [];
+          if (pendingInstagram) refreshSpendSources.push(pendingInstagram);
           let ga4GoogleAdsRefreshAttempted = false;
-          for (const src of (Array.isArray(spendSrcs) ? spendSrcs : [])) {
-            if ((src as any).isActive === false) continue;
+          for (const src of refreshSpendSources) {
+            if (src.isActive === false && src.id !== pendingInstagram?.id) continue;
             if (String((src as any).sourceType || "") !== "ad_platforms") continue;
             if (isSourceOutsideCampaign(src, campaignId)) {
               console.error(`[Auto Refresh] Refusing ad platform spend reprocess for source outside campaign ${campaignId}: source=${String((src as any).id || "")}`);
@@ -1266,7 +1269,8 @@ export async function runDailyAutoRefreshOnce(
                   sourceId: src.id, selectedCampaignIds: cfg.selectedCampaignIds, expectedSourceMappingConfig: src.mappingConfig,
                 }, refreshWriteInput);
                 if (!result.ok || result.json?.success !== true) throw new Error('Instagram spend refresh failed; saved spend retained');
-                succeeded++; anyUpdated = true;
+                if (result.json.retained || result.json.historyLoading) retained++;
+                else { succeeded++; anyUpdated = true; }
                 continue;
               }
               const namedGoogleAdsSource = displayName.trim().toLowerCase() === "google ads";

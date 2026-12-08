@@ -124,6 +124,37 @@ describe.skipIf(!url)('Instagram spend atomic persistence', () => {
     expect(after.spend_sources.find((r: any) => r.id === 'source-a').is_active).toBe(false);
     expect(after.campaigns).toEqual(before.campaigns); await expect(save('source-a', options)).rejects.toThrow(); expect(await inventory()).toEqual(after);
   });
+  it('keeps verified recent spend outside totals until the same source is promoted', async () => {
+    await storage.disconnectInstagramSpend('a');
+    const connection = await storage.reserveFivetranInstagram('a', 'owner-a', '555');
+    await storage.configureFivetranInstagram('a', 'owner-a', connection.id, async () => ({ connectionId: 'remote-a' }));
+    const options = await guard();
+    const config = { platform: 'instagram', platformContext: 'ga4', provider: 'fivetran', connectionId: connection.id,
+      version: 1, adAccountId: '555', selectedCampaignIds: ['11'], publisherPlatform: 'instagram', currency: 'EUR', startDate: '2025-12-01' };
+    const recent = { ...source, isActive: false, mappingConfig: JSON.stringify({ ...config, historyLoading: true,
+      amount: 1.92, recentStartDate: '2026-12-03', recentEndDate: '2026-12-04' }) };
+    const staged = await storage.replaceSpendSourceWithRecords('a', null, 'ad_platforms', 'ga4', recent, [], undefined,
+      { instagramSpend: { ...options.instagramSpend, historyLoading: true } } as any);
+    expect(await storage.getPendingFivetranSpendSource('a')).toMatchObject({ id: staged.id, isActive: false });
+    expect(await storage.getPendingFivetranSpendSource('b')).toBeUndefined();
+    expect(await storage.getSpendSource('a', staged.id, 'ga4')).toBeUndefined();
+    expect(await storage.getSpendTotalForRange('a', '2026-12-03', '2026-12-04', 'ga4')).toMatchObject({ totalSpend: 0 });
+    const before = await inventory();
+    expect(before.spend_records.some((row: any) => row.spend_source_id === staged.id)).toBe(false);
+    await expect(storage.replaceSpendSourceWithRecords('a', null, 'ad_platforms', 'ga4', recent, [], undefined,
+      { instagramSpend: { ...options.instagramSpend, historyLoading: true } } as any)).rejects.toThrow('already exists');
+    const promoted = await storage.replaceSpendSourceWithRecords('a', staged.id, 'ad_platforms', 'ga4',
+      { ...source, mappingConfig: JSON.stringify(config) }, [
+        { campaignId: 'a', date: '2026-12-03', spend: '1.50', currency: 'EUR', sourceType: 'ad_platforms' },
+        { campaignId: 'a', date: '2026-12-04', spend: '0.42', currency: 'EUR', sourceType: 'ad_platforms' },
+      ], recent.mappingConfig, { instagramSpend: { ...options.instagramSpend, expectedPending: true } } as any);
+    expect(promoted).toMatchObject({ id: staged.id, isActive: true });
+    expect(await storage.getPendingFivetranSpendSource('a')).toBeUndefined();
+    expect(await storage.getSpendTotalForRange('a', '2026-12-03', '2026-12-04', 'ga4')).toMatchObject({ totalSpend: 1.92 });
+    const after = await inventory();
+    expect(after.spend_records.filter((row: any) => row.spend_source_id !== staged.id)).toEqual(before.spend_records);
+  });
+
   it('reserves one Fivetran account, saves only its spend and removes its connector with the source', async () => {
     await storage.disconnectInstagramSpend('a');
     await expect(storage.reserveFivetranInstagram('a', 'owner-b', '555')).rejects.toThrow('campaign you own');

@@ -15,6 +15,8 @@ type SavedMapping = Omit<Preview, 'campaigns'> & {
   adAccountName?: string;
   selectedCampaignIds: string[];
   selectedCampaigns?: Preview['campaigns'];
+  recentStartDate?: string;
+  recentEndDate?: string;
 };
 
 function readSavedMapping(config?: string | null): SavedMapping | null {
@@ -63,19 +65,24 @@ export function InstagramSpendSetup({ campaignId, sourceId, initialMappingConfig
   const authorizedAccounts = pending?.accounts || [];
   const preview = !pending || (loadedPreview?.accountChange?.accountId === accountId && loadedPreview.accountChange.authorization === pending.authorization)
     ? loadedPreview : null;
-  const savedPreview = savedMapping?.selectedCampaigns ? { ...savedMapping, campaigns: savedMapping.selectedCampaigns } : null;
+  const savedPreview = savedMapping?.selectedCampaigns ? {
+    ...savedMapping, campaigns: savedMapping.selectedCampaigns,
+    startDate: savedMapping.historyLoading ? savedMapping.recentStartDate ?? '' : savedMapping.startDate,
+    endDate: savedMapping.historyLoading ? savedMapping.recentEndDate ?? '' : savedMapping.endDate,
+  } : null;
   const details = preview ?? (!pending && isValidPreview(savedPreview) ? savedPreview : null);
   const savedVisibleIds = (savedMapping?.selectedCampaignIds ?? []).filter(id => preview?.campaigns.some(c => c.id === id));
   const selectionChanged = selected.length !== savedVisibleIds.length || selected.some(id => !savedVisibleIds.includes(id));
-  const canSave = !!preview && !preview.historyLoading && !busy && (selected.length > 0 || (isEditing && !preview.accountChange))
+  const canSave = !!preview && (!preview.historyLoading || !isEditing) && !busy && (selected.length > 0 || (isEditing && !preview.accountChange))
     && selected.every(id => preview.campaigns.some(c => c.id === id))
     && (!isEditing || !!preview.accountChange || selectionChanged);
   const hideConnectionControls = isEditing && !status;
   const connected = status?.connected ?? Boolean(isEditing && savedMapping?.adAccountName);
-  const existingId = sourceId || status?.source?.id;
+  const savedSource = status?.source ?? status?.pendingSource;
+  const existingId = sourceId || savedSource?.id;
   const usesFivetran = status?.provider === 'fivetran';
   const canStartFivetran = status?.fivetranAvailable && !status?.conflict && (usesFivetran || (!isEditing && !connected));
-  const sourceVersion = existingId ? { sourceId: existingId, expectedSourceMappingConfig: status?.source?.mappingConfig } : {};
+  const sourceVersion = existingId ? { sourceId: existingId, expectedSourceMappingConfig: savedSource?.mappingConfig } : {};
   async function request(url: string, body?: any, headers?: Record<string, string>, method?: string) {
     const id = generation.current;
     const response = await fetch(url, { credentials: 'include', method: method || (body === undefined ? 'GET' : 'POST'),
@@ -88,7 +95,7 @@ export function InstagramSpendSetup({ campaignId, sourceId, initialMappingConfig
   async function loadStatus() {
     const data = await request(base);
     if (typeof data.connected !== 'boolean') throw new Error('Instagram connection status is unavailable');
-    const mapping = readSavedMapping(data.source?.mappingConfig);
+    const mapping = readSavedMapping((data.source ?? data.pendingSource)?.mappingConfig);
     setStatus(data);
     setSavedMapping(mapping);
     setSelected(mapping?.selectedCampaignIds ?? []);
@@ -103,7 +110,7 @@ export function InstagramSpendSetup({ campaignId, sourceId, initialMappingConfig
   async function loadSetup() {
     const data = await loadStatus();
     if (data.conflict) return;
-    if ((sourceId || data.source) && data.connected) await loadPreview();
+    if (((sourceId || data.source) && data.connected) || data.pendingSource) await loadPreview();
     else if (!sourceId && !data.source && data.provider === 'fivetran' && data.accountId) await checkFivetranCampaigns();
   }
   useEffect(() => {
@@ -242,7 +249,7 @@ export function InstagramSpendSetup({ campaignId, sourceId, initialMappingConfig
       <Button type="submit" variant="outline" disabled={busy || !reportLink.trim()}>Import Meta report</Button>
     </form>}
     {details?.historyLoading && <p role="status" className="text-sm text-muted-foreground">
-      {details.campaigns.length ? 'Older spend is still syncing. You can import the full report when it’s ready.'
+      {details.campaigns.length ? 'You can import recent spend now. Older dates will be added when the full report is verified.'
         : 'Fivetran is syncing Instagram spend. Recent spend will appear here as it arrives.'}
     </p>}
     {details && (!details.historyLoading || details.campaigns.length > 0) && <div className="space-y-3">
@@ -261,12 +268,16 @@ export function InstagramSpendSetup({ campaignId, sourceId, initialMappingConfig
         if (!preview || !canSave) return;
         const importId = !existingId ? getFinancialImportRequestId(campaignId, 'spend:instagram') : undefined;
         const accountChange = preview.accountChange;
-        const result = await request(`${base}/process`, { selectedCampaignIds: selected, ...sourceVersion, ...(accountChange ? { accountChange } : {}) }, importId ? { 'x-import-request-id': importId } : undefined);
+        const result = await request(`${base}/process`, {
+          selectedCampaignIds: selected, ...sourceVersion, ...(accountChange ? { accountChange } : {}),
+          ...(preview.historyLoading ? { importRecent: true } : {}),
+        }, importId ? { 'x-import-request-id': importId } : undefined);
         if (result.success !== true) throw new Error('Instagram spend save was not confirmed');
         if (importId) completeFinancialImportRequest(campaignId, 'spend:instagram', importId);
+        if (result.historyLoading) toast({ title: 'Recent Instagram spend imported' });
         if (result.derivedValuesUpdated === false) { setPending(null); if (accountChange) setPreview(null); await loadStatus(); setError('Spend was saved. Reload the page to retry updating financial totals.'); return; }
         onSaved();
-      })}>{isEditing ? 'Update campaign' : 'Import spend'}</Button>
+      })}>{isEditing ? 'Update campaign' : preview?.historyLoading ? 'Import recent spend' : 'Import spend'}</Button>
     </div>}
     {error && <div role="alert" className="rounded-lg border border-red-300 p-3 text-red-700">{error}</div>}
     {error && !status && <Button variant="outline" disabled={busy} onClick={() => void run(loadSetup)}>Retry connection status</Button>}

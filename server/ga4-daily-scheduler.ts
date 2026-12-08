@@ -986,7 +986,7 @@ export async function runGA4DailyRefreshPipelineForTrigger(trigger: string, opts
         completedAt: new Date().toISOString(), failures: [] });
     } else if (refreshFinancialSources && refreshWriteInput.refreshScope) {
       const [revenue, spend] = await Promise.all([storage.getRevenueSources(campaignId, "ga4"), storage.getSpendSources(campaignId, "ga4")]);
-      if ([...revenue, ...spend].some(source => source.isActive !== false)) {
+      if ([...revenue, ...spend].some(source => source.isActive !== false) || await storage.getPendingFivetranSpendSource(campaignId)) {
         const financial = await runDailyAutoRefreshOnce(trigger === "scheduled" ? "scheduled" : "manual", { campaignId, financialSourcesOnly: true, deferDownstream: true, ...refreshWriteInput });
         await checkOwnership();
         if (!financial || getAutoRefreshRunFailure(financial)) throw new Error("GA4_FINANCIAL_REFRESH_INCOMPLETE");

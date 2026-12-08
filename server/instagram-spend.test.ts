@@ -111,6 +111,8 @@ function routeFixture() {
 
 describe('Meta report link import', () => {
   const link = 'https://www.facebook.com/ads/ads_insights/export_report/?report_run_id=123&format=csv';
+  const scheduledLink = 'https://www.facebook.com/ads/report_builder/past_report/download_report/?report_run_id=123&export_format=csv&source=email';
+  const gmx = 'https://deref-gmx.com/r/?to=';
   const path = process.env.INSTAGRAM_SPEND_EMAIL_TEST_CSV;
   const csv = path ? readFileSync(path, 'utf8') : [
     'Campaign name,Platform,Day,Amount spent (EUR)',
@@ -123,15 +125,20 @@ describe('Meta report link import', () => {
     vi.restoreAllMocks();
   });
 
-  it('imports daily Instagram spend scoped to the signed-in owner without refreshing GA4', async () => {
+  it.each([
+    { type: 'Insights export', input: link, expected: link },
+    { type: 'scheduled email', input: scheduledLink, expected: scheduledLink },
+    { type: 'GMX email', input: gmx + scheduledLink, expected: scheduledLink },
+    { type: 'GMX email with an encoded link', input: gmx + encodeURIComponent(scheduledLink), expected: scheduledLink },
+  ])('imports daily Instagram spend from a $type link without refreshing GA4', async ({ input, expected }) => {
     vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-08T11:00:00Z'));
     const fetch = vi.fn(async () => new Response(csv, { headers: { 'content-type': 'text/csv' } }));
     vi.stubGlobal('fetch', fetch);
     const f = routeFixture();
-    const response = await f.invoke('/import-report', { link });
+    const response = await f.invoke('/import-report', { link: input });
     expect(response.code).toBe(200);
     expect(response.data).toMatchObject({ success: true, totalSpend: 1.92, currency: 'EUR' });
-    expect(fetch).toHaveBeenCalledExactlyOnceWith(link, expect.objectContaining({ credentials: 'omit', redirect: 'error', headers: undefined }));
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(expected, expect.objectContaining({ credentials: 'omit', redirect: 'error', headers: undefined }));
     expect(f.storage.importInstagramSpendEmail).toHaveBeenCalledExactlyOnceWith({
       campaignId: f.campaign.id, ownerId: f.campaign.ownerId, currency: 'EUR', timeZone: 'Europe/London',
       metaCampaignName: 'CC_test – Instagram spend', metaCampaignId: undefined,
@@ -154,7 +161,10 @@ describe('Meta report link import', () => {
     expect(f.storage.importInstagramSpendEmail).not.toHaveBeenCalled();
   });
 
-  it.each(['https://example.test/export', 'https://www.facebook.com/ads/reporting/'])('rejects a link outside the Meta export endpoint', async address => {
+  it.each([
+    'https://example.test/export', 'https://www.facebook.com/ads/reporting/', gmx + 'https://example.test/export',
+    gmx + encodeURIComponent('https://www.facebook.com/ads/reporting/'), scheduledLink.replace('=csv', '=xlsx'),
+  ])('rejects a link outside the supported CSV downloads', async address => {
     const fetch = vi.fn();
     vi.stubGlobal('fetch', fetch);
     const f = routeFixture();

@@ -24407,7 +24407,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (ga4.length !== 1) return res.status(409).json({ error: 'A saved Google Analytics import date range is required.' });
       const redirect = new URL(fivetranInstagramCallbackPath, process.env.APP_BASE_URL).href;
       const connection = await storage.reserveFivetranInstagram(campaign.id, ownerId, accountId);
-      const result = await storage.configureFivetranInstagram(campaign.id, ownerId, connection.id, scope => provisionFivetranInstagram(scope, redirect));
+      const configure = (id: string) => storage.configureFivetranInstagram(campaign.id, ownerId, id, scope => provisionFivetranInstagram(scope, redirect));
+      const result = await configure(connection.id).catch(async error => {
+        if (!(error instanceof FivetranInstagramError && error.code === 'FIVETRAN_CONNECTION_MISSING') || !connection.fivetranConnectionId) throw error;
+        const replacement = await storage.reserveFivetranInstagram(campaign.id, ownerId, accountId, {
+          id: connection.id, fivetranConnectionId: connection.fivetranConnectionId,
+        });
+        return configure(replacement.id);
+      });
       res.set('Cache-Control', 'no-store').json({ authUrl: result.authUrl });
     } catch (error) {
       if (error instanceof FivetranInstagramError) return res.status(error.status).json({ error: error.message });
@@ -24439,7 +24446,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       });
       res.json({ success: true });
     } catch (error) {
-      if (error instanceof FivetranInstagramError) return res.status(error.status).json({ error: error.message });
+      if (error instanceof FivetranInstagramError) return res.status(error.status).json({ error: error.message, code: error.code });
       res.status(503).json({ error: 'Could not start the Instagram spend sync. Try again.' });
     }
   });
@@ -24584,7 +24591,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const { report } = await loadInstagramSpendReport(campaign, source, undefined, change, true);
       res.json({ success: true, campaigns: report.campaigns, currency: report.currency, timeZone: report.timeZone,
         startDate: report.startDate, endDate: report.endDate, ...('historyLoading' in report ? { historyLoading: true } : {}) });
-    } catch (error: any) { res.status(409).json({ error: error?.message || 'Instagram spend could not be verified' }); }
+    } catch (error: any) {
+      if (error instanceof FivetranInstagramError && error.code) return res.status(error.status).json({ error: error.message, code: error.code });
+      res.status(409).json({ error: error?.message || 'Instagram spend could not be verified' });
+    }
   });
 
   app.post('/api/campaigns/:id/ga4/instagram-spend/process', importRateLimiter, requireCampaignAccessParamId, async (req, res) => {
@@ -24656,6 +24666,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       res.json({ success: true, sourceId: saved.id, totalSpend: report.amount, currency: report.currency, derivedValuesUpdated });
     } catch (error: any) {
       if ((req as any)._ga4FinancialImport && await replayGa4FinancialImport(req, res, error)) return;
+      if (error instanceof FivetranInstagramError && error.code) return res.status(error.status).json({ error: error.message, code: error.code });
       res.status(409).json({ error: error?.message || 'Instagram spend could not be saved. Existing values have been retained.' });
     }
   });

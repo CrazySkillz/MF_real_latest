@@ -18,7 +18,7 @@ export const fivetranInstagramCallbackPath = '/api/auth/fivetran/instagram/callb
 
 export type FivetranInstagramScope = { id: string; adAccountId: string; fivetranConnectionId?: string | null };
 export class FivetranInstagramError extends Error {
-  constructor(message: string, public readonly status = 409, public readonly waitingForSync = false) { super(message); }
+  constructor(message: string, public readonly status = 409, public readonly waitingForSync = false, public readonly code?: 'FIVETRAN_CONNECTION_MISSING') { super(message); }
 }
 
 export function fivetranInstagramEnabled() {
@@ -74,7 +74,13 @@ async function getRemote(scope: FivetranInstagramScope) {
   if (!scope.fivetranConnectionId || !providerIdFormat.test(scope.fivetranConnectionId)) {
     throw new FivetranInstagramError('Connect Meta to continue.');
   }
-  return assertScope(scope, await api('/connections/' + identifier(scope.fivetranConnectionId)));
+  const remote = await api('/connections/' + identifier(scope.fivetranConnectionId)).catch(error => {
+    if (error instanceof FivetranInstagramError && error.status === 404) {
+      throw new FivetranInstagramError('This Meta connection was removed. Select Reconnect Meta to authorize it again.', 404, true, 'FIVETRAN_CONNECTION_MISSING');
+    }
+    throw error;
+  });
+  return assertScope(scope, remote);
 }
 
 function getCardUrl(data: any) {
@@ -307,7 +313,7 @@ export async function getFivetranInstagramPreview(scope: FivetranInstagramScope,
   if (!remote.status.is_historical_sync) {
     try { return await getFivetranInstagramReport(scope, window); }
     catch (error) {
-      if (!(error instanceof FivetranInstagramError && error.waitingForSync)) throw error;
+      if (!(error instanceof FivetranInstagramError && error.waitingForSync && !error.code)) throw error;
     }
   }
 

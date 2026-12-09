@@ -22,6 +22,7 @@ describe('Instagram spend desktop setup', () => {
     holdPreview?: boolean;
     holdDisconnect?: boolean;
     fivetranPending?: boolean;
+    fivetranMissing?: boolean;
     savedPending?: boolean;
     previewFailure?: 'failed' | 'malformed';
   } = {}) {
@@ -37,11 +38,17 @@ describe('Instagram spend desktop setup', () => {
       if (url.href === 'https://www.facebook.com/instagram-spend-fixture') {
         return route.fulfill({ contentType: 'text/html', body: '<script>location.replace("https://instagram-spend.fixture/oauth-result")</script>' });
       }
+      if (url.href === 'https://fivetran.com/connect-card/setup?auth=test') {
+        return route.fulfill({ contentType: 'text/html', body: '<script>location.replace("https://instagram-spend.fixture/fivetran-result")</script>' });
+      }
       if (url.origin !== 'https://instagram-spend.fixture') { errors.push('Unexpected host'); return route.abort(); }
       const reply = (value: any, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(value) });
       if (url.pathname === '/') return route.fulfill({ contentType: 'text/html', body: `<div id="root"></div><script>window.initialSource=${JSON.stringify(edit ? { id: 'source', sourceType: 'ad_platforms', mappingConfig: mapping } : null)}</script><script src="/bundle.js"></script>` });
       if (url.pathname === '/bundle.js') return route.fulfill({ contentType: 'application/javascript', body: bundle });
       if (url.pathname === '/api/auth/meta/connect') return reply({ authUrl: 'https://www.facebook.com/instagram-spend-fixture' });
+      if (url.pathname === '/fivetran-result') {
+        return route.fulfill({ contentType: 'text/html', body: '<script>window.opener.postMessage({type:"mimo_fivetran_complete"}, location.origin)</script>' });
+      }
       if (url.pathname === '/oauth-result') {
         const accounts = [{ id: '456', name: 'Different ads' }];
         if (authorizeSavedAccount) accounts.push({ id: '123', name: 'Coffee ads' });
@@ -62,7 +69,16 @@ describe('Instagram spend desktop setup', () => {
         reconnected = connected = true;
         return reply({ success: true });
       }
-      if (options.fivetranPending && url.pathname.endsWith('/instagram-spend/fivetran/activate')) return reply({ success: true });
+      if (options.fivetranMissing && url.pathname.endsWith('/instagram-spend/fivetran/connect')) {
+        writes.push({ path: url.pathname, method: request.method(), body: request.postDataJSON() });
+        reconnected = true;
+        return reply({ authUrl: 'https://fivetran.com/connect-card/setup?auth=test' });
+      }
+      if (options.fivetranPending && url.pathname.endsWith('/instagram-spend/fivetran/activate')) {
+        if (options.fivetranMissing && !reconnected) return reply({ code: 'FIVETRAN_CONNECTION_MISSING',
+          error: 'This Meta connection was removed. Select Reconnect Meta to authorize it again.' }, 404);
+        return reply({ success: true });
+      }
       if (url.pathname.endsWith('/instagram-spend/preview')) {
         const body = request.postDataJSON();
         previews.push(body);
@@ -104,6 +120,19 @@ describe('Instagram spend desktop setup', () => {
       await f.page.getByRole('button', { name: 'Back', exact: true }).click(); await browserExpect(f.page.getByText('Google Ads', { exact: true })).toBeVisible(); expect(f.writes).toEqual([]);
     } finally { await f.close(); }
   });
+  it('offers Reconnect Meta for a removed connector and resumes setup after authorization', async () => {
+    const f = await fixture(false, false, true, { fivetranPending: true, fivetranMissing: true });
+    try {
+      await f.page.getByText('Instagram', { exact: true }).click();
+      await browserExpect(f.page.getByRole('alert')).toContainText('Select Reconnect Meta');
+      await browserExpect(f.page.getByRole('button', { name: 'Load campaigns' })).toBeHidden();
+      await f.page.getByRole('button', { name: 'Reconnect Meta' }).click();
+      await browserExpect(f.page.getByText('Coffee', { exact: true })).toBeVisible();
+      await browserExpect(f.page.getByRole('alert')).toBeHidden();
+      expect(f.writes).toEqual([{ method: 'POST', path: '/api/campaigns/fixture/ga4/instagram-spend/fivetran/connect', body: { accountId: '123' } }]);
+    } finally { await f.close(); }
+  });
+
   it('imports verified recent spend while full history is still loading', async () => {
     const f = await fixture(false, true, true, { fivetranPending: true });
     try {

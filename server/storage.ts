@@ -451,7 +451,7 @@ export interface IStorage {
   // Instagram Connections
   getInstagramConnection(campaignId: string): Promise<InstagramConnection | undefined>;
   saveInstagramSpendConnection(campaignId: string, connection: InsertInstagramConnection, expectedId: string | null): Promise<InstagramConnection>;
-  reserveFivetranInstagram(campaignId: string, ownerId: string, adAccountId: string, missing?: Pick<InstagramConnection, 'id' | 'fivetranConnectionId'>): Promise<InstagramConnection>;
+  reserveFivetranInstagram(campaignId: string, ownerId: string, adAccountId: string, missing?: { id: string; fivetranConnectionId: string }): Promise<InstagramConnection>;
   configureFivetranInstagram<T>(campaignId: string, ownerId: string, expectedId: string, configure: (connection: FivetranInstagramScope) => Promise<T & { connectionId?: string }>): Promise<T>;
   disconnectInstagramSpend(campaignId: string): Promise<void>;
   createInstagramConnection(connection: InsertInstagramConnection): Promise<InstagramConnection>;
@@ -5793,7 +5793,7 @@ export class DatabaseStorage implements IStorage {
     return hydrateDecryptedTokens(connection) as any;
   }
 
-  async reserveFivetranInstagram(campaignId: string, ownerId: string, adAccountId: string, missing?: Pick<InstagramConnection, 'id' | 'fivetranConnectionId'>): Promise<InstagramConnection> {
+  async reserveFivetranInstagram(campaignId: string, ownerId: string, adAccountId: string, missing?: { id: string; fivetranConnectionId: string }): Promise<InstagramConnection> {
     return db.transaction(async (tx: any) => {
       const [parent] = await tx.select().from(campaigns).where(eq(campaigns.id, campaignId)).for('update');
       if (!parent || parent.ownerId !== ownerId || parent.status !== 'active') {

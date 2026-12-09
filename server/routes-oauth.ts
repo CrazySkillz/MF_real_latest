@@ -24410,7 +24410,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const configure = (id: string) => storage.configureFivetranInstagram(campaign.id, ownerId, id, scope => provisionFivetranInstagram(scope, redirect));
       const result = await configure(connection.id).catch(async error => {
         if (!(error instanceof FivetranInstagramError && error.code === 'FIVETRAN_CONNECTION_MISSING') || !connection.fivetranConnectionId) throw error;
-        const replacement = await storage.reserveFivetranInstagram(campaign.id, ownerId, accountId, connection);
+        const replacement = await storage.reserveFivetranInstagram(campaign.id, ownerId, accountId, {
+          id: connection.id, fivetranConnectionId: connection.fivetranConnectionId,
+        });
         return configure(replacement.id);
       });
       res.set('Cache-Control', 'no-store').json({ authUrl: result.authUrl });

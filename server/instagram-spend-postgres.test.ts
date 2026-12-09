@@ -150,6 +150,7 @@ describe.skipIf(!url)('Instagram spend atomic persistence', () => {
       const updated = await storage.replaceSpendSourceWithRecords(campaignId, saved.id, 'ad_platforms', 'ga4', input,
         [{ ...records[0], spend: '1.92' }], input.mappingConfig, options);
       expect(updated.id).toBe(saved.id);
+      expect((await inventory()).ga4_refresh_work.filter((row: any) => row.campaign_id === campaignId)).toEqual([]);
       expect(await storage.getSpendTotalForRange(campaignId, '2026-12-03', '2026-12-03', 'ga4')).toMatchObject({ totalSpend: 1.92 });
       const otherBefore = (await inventory()).spend_records.filter((row: any) => row.campaign_id !== campaignId);
       await storage.disconnectInstagramSpend(campaignId);

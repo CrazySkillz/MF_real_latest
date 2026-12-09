@@ -302,6 +302,7 @@ export function InstagramSpendSetup({ campaignId, sourceId, initialMappingConfig
         if (result.success !== true) throw new Error('Instagram spend save was not confirmed');
         if (importId) completeFinancialImportRequest(campaignId, 'spend:instagram', importId);
         if (result.historyLoading) toast({ title: 'Recent Instagram spend imported' });
+        if (result.scheduledPublication) toast({ title: 'Instagram spend saved', description: 'It will appear after the next scheduled refresh.' });
         if (result.derivedValuesUpdated === false) { setPending(null); if (accountChange) setPreview(null); await loadStatus(); setError('Spend was saved. Reload the page to retry updating financial totals.'); return; }
         onSaved();
       })}>{isEditing ? 'Update campaign' : preview?.historyLoading ? 'Import recent spend' : 'Import spend'}</Button>

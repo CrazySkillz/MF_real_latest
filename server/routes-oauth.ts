@@ -24689,6 +24689,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }, historyLoading ? [] : report.records.map(record => ({ ...record, campaignId: campaign.id, sourceType: 'ad_platforms' })),
       source?.mappingConfig, { ...refreshWriteInput, instagramSpend: { campaign, connection, ga4Connection, replacementConnection, historyLoading, expectedPending: !!pending } });
       if (historyLoading) return res.json({ success: true, sourceId: saved.id, totalSpend: amount, currency: report.currency, historyLoading: true });
+      if (connection.method === 'windsor' && !refreshWriteInput.refreshScope) {
+        return res.json({ success: true, sourceId: saved.id, totalSpend: report.amount, currency: report.currency, scheduledPublication: true });
+      }
       let derivedValuesUpdated = true;
       if (!refreshWriteInput.refreshScope) {
         try { await recalcCampaignSpend(campaign.id); await recomputeGA4SpendBeforeResponse(campaign.id); } catch { derivedValuesUpdated = false; }

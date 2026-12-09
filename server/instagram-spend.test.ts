@@ -259,6 +259,17 @@ describe('Instagram spend lifecycle routes', () => {
     expect(f.recalc).not.toHaveBeenCalled();
   });
 
+  it('saves the initial Windsor import for the existing schedule without requesting financial publication', async () => {
+    const f = routeFixture();
+    Object.assign(f.connection, { method: 'windsor', sourceContractVersion: windsorInstagramContract, accessToken: null });
+    expect((await f.invoke('/process', { selectedCampaignIds: ['11'] })).data).toMatchObject({
+      success: true, sourceId: 'source-a', totalSpend: 12.3, scheduledPublication: true,
+    });
+    expect(f.storage.replaceSpendSourceWithRecords).toHaveBeenCalledOnce();
+    expect(f.recalc).not.toHaveBeenCalled();
+    expect(f.recompute).not.toHaveBeenCalled();
+  });
+
   it('reuses the Windsor source during the owned scheduled refresh and preserves money on a failed read', async () => {
     const f = routeFixture();
     Object.assign(f.connection, { method: 'windsor', sourceContractVersion: windsorInstagramContract, accessToken: null });

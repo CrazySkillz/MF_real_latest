@@ -193,6 +193,27 @@ describe.skipIf(!url)('Instagram spend atomic persistence', () => {
     expect(after.campaigns).toEqual(before.campaigns);
   });
 
+  it('replaces a stale reservation with an isolated warehouse and preserves all campaign spend', async () => {
+    await storage.disconnectInstagramSpend('a');
+    const reservation = await storage.reserveFivetranInstagram('a', 'owner-a', '555');
+    await storage.configureFivetranInstagram('a', 'owner-a', reservation.id, async () => ({ connectionId: 'removed' }));
+    const previous = { id: reservation.id, fivetranConnectionId: 'removed' };
+    const before = await inventory();
+    await expect(storage.reserveFivetranInstagram('a', 'owner-b', '555', previous)).rejects.toThrow('campaign you own');
+    await expect(storage.reserveFivetranInstagram('a', 'owner-a', '555', { ...previous, fivetranConnectionId: 'foreign' })).rejects.toThrow('connection changed');
+    expect(await inventory()).toEqual(before);
+    const replacement = await storage.reserveFivetranInstagram('a', 'owner-a', '555', previous);
+    expect(replacement).toMatchObject({ adAccountId: '555', fivetranConnectionId: null });
+    expect(fivetranInstagramSchema(replacement.id)).not.toBe(fivetranInstagramSchema(reservation.id));
+    expect(await storage.reserveFivetranInstagram('a', 'owner-a', '555')).toMatchObject({ id: replacement.id });
+    await expect(storage.reserveFivetranInstagram('a', 'owner-a', '555', previous)).rejects.toThrow('connection changed');
+    const after = await inventory();
+    expect(after.spend_sources).toEqual(before.spend_sources);
+    expect(after.spend_records).toEqual(before.spend_records);
+    expect(after.campaigns).toEqual(before.campaigns);
+    expect(after.instagram_connections.filter((row: any) => row.campaign_id === 'b')).toEqual(before.instagram_connections.filter((row: any) => row.campaign_id === 'b'));
+  });
+
   it('reserves one Fivetran account, saves only its spend and removes its connector with the source', async () => {
     await storage.disconnectInstagramSpend('a');
     await expect(storage.reserveFivetranInstagram('a', 'owner-b', '555')).rejects.toThrow('campaign you own');
@@ -209,6 +230,7 @@ describe.skipIf(!url)('Instagram spend atomic persistence', () => {
         { campaignId: 'a', date: '2026-12-04', spend: '0.42', currency: 'EUR', sourceType: 'ad_platforms' }], undefined, options as any);
     expect(await storage.getSpendTotalForRange('a', '2026-12-03', '2026-12-04', 'ga4')).toMatchObject({ totalSpend: 1.92 });
     await expect(storage.saveInstagramSpendConnection('a', { campaignId: 'a', method: 'oauth', adAccountId: '555' }, connection.id)).rejects.toThrow();
+    await expect(storage.reserveFivetranInstagram('a', 'owner-a', '555', { id: connection.id, fivetranConnectionId: 'remote-a' })).rejects.toThrow('saved Instagram spend');
     vi.stubEnv('FIVETRAN_API_KEY', 'test-key');
     vi.stubEnv('FIVETRAN_API_SECRET', 'test-secret');
     vi.stubEnv('FIVETRAN_DESTINATION_GROUP_ID', 'group-a');

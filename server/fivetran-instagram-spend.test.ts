@@ -145,6 +145,15 @@ describe('Instagram spend through Fivetran', () => {
     expect(fetch.mock.calls.map(([, options]) => options.method)).toEqual(['GET']);
   });
 
+  it('identifies only a provider lookup that confirms the connection is missing', async () => {
+    const fetch = vi.fn().mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(response(remote())).mockResolvedValueOnce(new Response(null, { status: 404 }));
+    vi.stubGlobal('fetch', fetch);
+    await expect(provisionFivetranInstagram(scope, redirectUrl)).rejects.toMatchObject({ code: 'FIVETRAN_CONNECTION_MISSING' });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await expect(provisionFivetranInstagram(scope, redirectUrl)).rejects.toMatchObject({ status: 404, code: undefined });
+  });
+
   it('previews committed recent spend during backfill without allowing a full import', async () => {
     const syncing = remote({ succeeded_at: null, status: { setup_state: 'connected', sync_state: 'syncing', is_historical_sync: true,
       warnings: [{ code: 'facebook_entities_skipped', message: 'Skipped Entities' }] } });

@@ -56,6 +56,7 @@ export function InstagramSpendSetup({ campaignId, sourceId, initialMappingConfig
   const [busy, setBusy] = useState(true);
   const [disconnectOpen, setDisconnectOpen] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
+  const [fivetranMissing, setFivetranMissing] = useState(false);
   const [error, setError] = useState('');
   const [reportLink, setReportLink] = useState('');
   const [choosingMetaAccount, setChoosingMetaAccount] = useState(false);
@@ -79,7 +80,7 @@ export function InstagramSpendSetup({ campaignId, sourceId, initialMappingConfig
     && selected.every(id => preview.campaigns.some(c => c.id === id))
     && (!isEditing || !!preview.accountChange || selectionChanged);
   const hideConnectionControls = isEditing && !status;
-  const connected = status?.connected ?? Boolean(isEditing && savedMapping?.adAccountName);
+  const connected = !fivetranMissing && (status?.connected ?? Boolean(isEditing && savedMapping?.adAccountName));
   const savedSource = status?.source ?? status?.pendingSource;
   const existingId = sourceId || savedSource?.id;
   const usesFivetran = status?.provider === 'fivetran';
@@ -91,6 +92,10 @@ export function InstagramSpendSetup({ campaignId, sourceId, initialMappingConfig
       headers: body === undefined ? undefined : { 'Content-Type': 'application/json', ...headers }, body: body === undefined ? undefined : JSON.stringify(body) });
     const data = await response.json();
     if (id !== generation.current) throw new Error('Instagram setup was closed');
+    if (data?.code === 'FIVETRAN_CONNECTION_MISSING') {
+      setFivetranMissing(true);
+      setPreview(null);
+    }
     if (!response.ok || !data || data.error) throw new Error(data?.error || data?.message || 'Instagram spend is unavailable. Try again.');
     return data;
   }
@@ -172,6 +177,8 @@ export function InstagramSpendSetup({ campaignId, sourceId, initialMappingConfig
         const url = new URL(data.authUrl);
         if (url.origin !== 'https://fivetran.com' || url.pathname !== '/connect-card/setup') throw new Error('Meta authorization is unavailable.');
         await loadStatus();
+        setPreview(null);
+        setFivetranMissing(false);
         setChoosingMetaAccount(false);
         const receive = (event: MessageEvent) => {
           if (event.origin !== window.location.origin || event.source !== popup || event.data?.type !== 'mimo_fivetran_complete') return;
@@ -233,7 +240,7 @@ export function InstagramSpendSetup({ campaignId, sourceId, initialMappingConfig
       {canStartFivetran && <Button variant={usesFivetran ? 'outline' : 'default'} disabled={busy}
         onClick={usesFivetran ? connectFivetran : () => setChoosingMetaAccount(true)}>{usesFivetran ? 'Reconnect Meta' : 'Connect Meta'}</Button>}
       {!usesFivetran && <Button variant={connected || canStartFivetran ? 'outline' : 'default'} disabled={busy || !status} onClick={connect}>{isEditing ? 'Reconnect/Change account' : connected ? 'Reconnect / Change account' : 'Connect Instagram'}</Button>}
-      {(status?.connected || usesFivetran) && !isEditing && <Button disabled={busy} onClick={() => void run(usesFivetran ? checkFivetranCampaigns : loadPreview)}>{preview ? 'Reload campaigns' : 'Load campaigns'}</Button>}
+      {!fivetranMissing && (status?.connected || usesFivetran) && !isEditing && <Button disabled={busy} onClick={() => void run(usesFivetran ? checkFivetranCampaigns : loadPreview)}>{preview ? 'Reload campaigns' : 'Load campaigns'}</Button>}
     </div>}
     {choosingMetaAccount && canStartFivetran && !usesFivetran && <form className="space-y-3" onSubmit={event => { event.preventDefault(); connectFivetran(); }}>
       <Label htmlFor="fivetran-meta-ad-account">Meta ad account ID</Label>
@@ -242,7 +249,7 @@ export function InstagramSpendSetup({ campaignId, sourceId, initialMappingConfig
         value={metaAccountId} onChange={event => setMetaAccountId(event.target.value)} disabled={busy} />
       <Button type="submit" disabled={busy || !/^\d{1,32}$/.test(metaAccountId.trim())}>Continue to Meta</Button>
     </form>}
-    {usesFivetran && !isEditing && !details && <p className="text-sm text-muted-foreground">After authorizing in Meta, the first sync can take a while. Use Load campaigns to check when your campaigns are ready.</p>}
+    {usesFivetran && !fivetranMissing && !isEditing && !details && <p className="text-sm text-muted-foreground">After authorizing in Meta, the first sync can take a while. Use Load campaigns to check when your campaigns are ready.</p>}
     {status && !status.conflict && !pending && !isEditing && !usesFivetran && !choosingMetaAccount && <form className="space-y-3 border-t pt-4" onSubmit={event => {
       event.preventDefault();
       if (busy || !reportLink.trim()) return;

@@ -451,7 +451,7 @@ export interface IStorage {
   // Instagram Connections
   getInstagramConnection(campaignId: string): Promise<InstagramConnection | undefined>;
   saveInstagramSpendConnection(campaignId: string, connection: InsertInstagramConnection, expectedId: string | null): Promise<InstagramConnection>;
-  reserveFivetranInstagram(campaignId: string, ownerId: string, adAccountId: string): Promise<InstagramConnection>;
+  reserveFivetranInstagram(campaignId: string, ownerId: string, adAccountId: string, missing?: Pick<InstagramConnection, 'id' | 'fivetranConnectionId'>): Promise<InstagramConnection>;
   configureFivetranInstagram<T>(campaignId: string, ownerId: string, expectedId: string, configure: (connection: FivetranInstagramScope) => Promise<T & { connectionId?: string }>): Promise<T>;
   disconnectInstagramSpend(campaignId: string): Promise<void>;
   createInstagramConnection(connection: InsertInstagramConnection): Promise<InstagramConnection>;
@@ -5793,7 +5793,7 @@ export class DatabaseStorage implements IStorage {
     return hydrateDecryptedTokens(connection) as any;
   }
 
-  async reserveFivetranInstagram(campaignId: string, ownerId: string, adAccountId: string): Promise<InstagramConnection> {
+  async reserveFivetranInstagram(campaignId: string, ownerId: string, adAccountId: string, missing?: Pick<InstagramConnection, 'id' | 'fivetranConnectionId'>): Promise<InstagramConnection> {
     return db.transaction(async (tx: any) => {
       const [parent] = await tx.select().from(campaigns).where(eq(campaigns.id, campaignId)).for('update');
       if (!parent || parent.ownerId !== ownerId || parent.status !== 'active') {
@@ -5803,12 +5803,28 @@ export class DatabaseStorage implements IStorage {
       if (links.length > 1 || (links[0] && (links[0].method !== 'fivetran' || links[0].adAccountId !== adAccountId))) {
         throw new FivetranInstagramError('Disconnect the existing Instagram account before connecting a different one.');
       }
-      if (links[0]) return links[0];
+      const previous = links[0];
+      if (previous && !missing) return previous;
+      if (missing && (!missing.fivetranConnectionId || !isInstagramSpendProvider(previous, 'fivetran') ||
+          previous.id !== missing.id || previous.fivetranConnectionId !== missing.fivetranConnectionId)) {
+        throw new FivetranInstagramError('The Instagram connection changed. Reopen setup.');
+      }
       const sources: SpendSource[] = await tx.select().from(spendSources).where(and(eq(spendSources.campaignId, campaignId),
-        eq(spendSources.isActive, true), spendPlatformContextPredicate('ga4')));
-      if (sources.some(source => source.id.startsWith(INSTAGRAM_SPEND_EMAIL_SOURCE_PREFIX) ||
-          (source.sourceType === 'ad_platforms' && JSON.parse(source.mappingConfig || '{}').platform === 'instagram'))) {
-        throw new FivetranInstagramError('Remove the existing Instagram spend source before connecting Meta through Fivetran.');
+        missing ? undefined : eq(spendSources.isActive, true), spendPlatformContextPredicate('ga4')));
+      if (sources.some(source => readPendingFivetranSpend(source) || (source.isActive &&
+          (source.id.startsWith(INSTAGRAM_SPEND_EMAIL_SOURCE_PREFIX) ||
+          (source.sourceType === 'ad_platforms' && JSON.parse(source.mappingConfig || '{}').platform === 'instagram'))))) {
+        throw new FivetranInstagramError(missing
+          ? 'This campaign has saved Instagram spend. Its data has been preserved and the connection requires review.'
+          : 'Remove the existing Instagram spend source before connecting Meta through Fivetran.');
+      }
+      if (missing) {
+        // A fresh ID keeps the new connector's warehouse separate from any old rows.
+        const [replacement] = await tx.update(instagramConnections).set({ id: randomUUID(), fivetranConnectionId: null })
+          .where(and(eq(instagramConnections.campaignId, campaignId), eq(instagramConnections.id, missing.id),
+            eq(instagramConnections.fivetranConnectionId, missing.fivetranConnectionId))).returning();
+        if (!replacement) throw new FivetranInstagramError('The Instagram connection changed. Reopen setup.');
+        return replacement;
       }
       const [connection] = await tx.insert(instagramConnections).values({ campaignId, adAccountId, method: 'fivetran', spendOnly: true,
         publisherPlatformFilter: 'instagram', sourceContractVersion: fivetranInstagramContract }).returning();

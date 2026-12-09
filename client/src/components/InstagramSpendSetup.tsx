@@ -89,7 +89,8 @@ export function InstagramSpendSetup({ campaignId, sourceId, initialMappingConfig
   async function request(url: string, body?: any, headers?: Record<string, string>, method?: string) {
     const id = generation.current;
     const response = await fetch(url, { credentials: 'include', method: method || (body === undefined ? 'GET' : 'POST'),
-      headers: body === undefined ? undefined : { 'Content-Type': 'application/json', ...headers }, body: body === undefined ? undefined : JSON.stringify(body) });
+      headers: body === undefined ? undefined : { 'Content-Type': 'application/json', ...headers }, body: body === undefined ? undefined : JSON.stringify(body),
+      signal: method === 'DELETE' ? AbortSignal.timeout(90_000) : undefined });
     const data = await response.json();
     if (id !== generation.current) throw new Error('Instagram setup was closed');
     if (data?.code === 'FIVETRAN_CONNECTION_MISSING') {
@@ -222,19 +223,25 @@ export function InstagramSpendSetup({ campaignId, sourceId, initialMappingConfig
       <Button variant="outline" disabled={busy} onClick={connect}>{isEditing ? 'Reconnect/Change account' : 'Reconnect'}</Button>
     </div> : <div className="flex min-h-10 items-center gap-3 flex-wrap" style={hideConnectionControls ? { visibility: 'hidden' } : undefined}>
       {connected && <span>Connected: {status?.accountName || savedMapping?.adAccountName || status?.accountId}</span>}
-      {(connected || usesFivetran) && <AlertDialog open={disconnectOpen} onOpenChange={open => { if (!disconnecting) setDisconnectOpen(open); }}>
-        <AlertDialogTrigger asChild><Button variant="outline" disabled={busy}>Disconnect</Button></AlertDialogTrigger>
+      {(connected || usesFivetran) && <AlertDialog open={disconnectOpen} onOpenChange={setDisconnectOpen}>
+        <AlertDialogTrigger asChild><Button variant="outline" disabled={busy} aria-live="polite">{disconnecting ? 'Disconnecting…' : 'Disconnect'}</Button></AlertDialogTrigger>
         <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Disconnect Instagram spend?</AlertDialogTitle><AlertDialogDescription>This removes this campaign’s Instagram spend source, imported spend rows and spend connection. Other sources are preserved.</AlertDialogDescription></AlertDialogHeader>
-          <AlertDialogFooter><AlertDialogCancel disabled={disconnecting}>Cancel</AlertDialogCancel>
+          <AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction disabled={disconnecting} onClick={event => {
               event.preventDefault();
+              setDisconnectOpen(false);
               setDisconnecting(true);
               void run(async () => {
-                const result = await request(base, undefined, undefined, 'DELETE');
+                const result = await request(base, undefined, undefined, 'DELETE').catch(error => {
+                  if (error instanceof DOMException && error.name === 'TimeoutError') {
+                    throw new Error('Disconnect took longer than expected. Reopen Instagram spend to check its status.');
+                  }
+                  throw error;
+                });
                 if (result.success !== true) throw new Error('Instagram spend disconnect was not confirmed. Please try again.');
                 onSaved();
-              }).finally(() => { setDisconnecting(false); setDisconnectOpen(false); });
-            }}>{disconnecting ? 'Disconnecting…' : 'Disconnect'}</AlertDialogAction>
+              }).finally(() => setDisconnecting(false));
+            }}>Disconnect</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent></AlertDialog>}
       {canStartFivetran && <Button variant={usesFivetran ? 'outline' : 'default'} disabled={busy}

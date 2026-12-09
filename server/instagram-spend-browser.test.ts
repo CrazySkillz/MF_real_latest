@@ -21,6 +21,7 @@ describe('Instagram spend desktop setup', () => {
     holdStatus?: boolean;
     holdPreview?: boolean;
     holdDisconnect?: boolean;
+    failDisconnect?: boolean;
     fivetranPending?: boolean;
     fivetranMissing?: boolean;
     savedPending?: boolean;
@@ -93,7 +94,10 @@ describe('Instagram spend desktop setup', () => {
       }
       if (url.pathname.endsWith('/instagram-spend/process') || request.method() === 'DELETE') {
         writes.push({ path: url.pathname, method: request.method(), body: request.postDataJSON() });
-        if (request.method() === 'DELETE') await disconnectGate;
+        if (request.method() === 'DELETE') {
+          await disconnectGate;
+          if (options.failDisconnect) return reply({ error: 'Fivetran has not confirmed the disconnect yet.' }, 409);
+        }
         return reply({ success: true, ...(options.fivetranPending ? { historyLoading: true } : {}) });
       }
       if (request.method() !== 'GET') { errors.push('Unexpected mutation: ' + url.pathname); return route.abort(); }
@@ -270,19 +274,33 @@ describe('Instagram spend desktop setup', () => {
     }
     finally { await f.close(); }
   });
-  it('cancels disconnect without writes and keeps the dialog steady until the scoped disconnect completes', async () => {
+  it('cancels without writes and closes the confirmation while the disconnect runs', async () => {
     const f = await fixture(true, true, true, { holdDisconnect: true });
     try {
       await f.page.getByRole('button', { name: 'Disconnect', exact: true }).click(); await f.page.getByRole('button', { name: 'Cancel', exact: true }).click(); expect(f.writes).toEqual([]);
       await f.page.getByRole('button', { name: 'Disconnect', exact: true }).click(); await f.page.getByRole('alertdialog').getByRole('button', { name: 'Disconnect', exact: true }).click();
       const confirmation = f.page.getByRole('alertdialog');
-      await browserExpect(confirmation.getByRole('button', { name: 'Disconnecting…' })).toBeDisabled();
-      await browserExpect(confirmation.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+      await browserExpect(confirmation).toBeHidden();
+      await browserExpect(f.page.getByRole('button', { name: 'Disconnecting…' })).toBeDisabled();
+      await browserExpect(f.page.getByText('Selected Instagram spend:')).toContainText('€12.30');
       expect(await f.page.evaluate(() => (window as any).saved)).toBeUndefined();
       await browserExpect.poll(() => f.writes.length).toBe(1); expect(f.writes[0]).toMatchObject({ method: 'DELETE', path: '/api/campaigns/fixture/ga4/instagram-spend' });
       f.releaseDisconnect();
-      await browserExpect(confirmation).toBeHidden();
       await browserExpect.poll(() => f.page.evaluate(() => (window as any).saved)).toBe(true);
+    } finally { await f.close(); }
+  });
+
+  it('keeps spend visible and allows a retry when the disconnect fails', async () => {
+    const f = await fixture(true, true, true, { failDisconnect: true });
+    try {
+      await f.page.getByRole('button', { name: 'Disconnect', exact: true }).click();
+      await f.page.getByRole('alertdialog').getByRole('button', { name: 'Disconnect', exact: true }).click();
+      await browserExpect(f.page.getByRole('alertdialog')).toBeHidden();
+      await browserExpect(f.page.getByRole('alert')).toHaveText('Fivetran has not confirmed the disconnect yet.');
+      await browserExpect(f.page.getByText('Selected Instagram spend:')).toContainText('€12.30');
+      await browserExpect(f.page.getByRole('button', { name: 'Disconnect', exact: true })).toBeEnabled();
+      expect(await f.page.evaluate(() => (window as any).saved)).toBeUndefined();
+      expect(f.writes).toHaveLength(1);
     } finally { await f.close(); }
   });
 });

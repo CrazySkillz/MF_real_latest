@@ -32,6 +32,7 @@ import { INSTAGRAM_SPEND_EMAIL_PATH, INSTAGRAM_SPEND_EMAIL_SOURCE_PREFIX, Instag
 import { activateFivetranInstagram, fivetranInstagramCallbackPath, fivetranInstagramContract, fivetranInstagramEnabled,
   FivetranInstagramError, getFivetranInstagramPreview, getFivetranInstagramReport, provisionFivetranInstagram, readPendingFivetranSpend } from './services/fivetran-instagram-spend';
 import { downloadMetaSpendReport } from "./services/meta-spend-report";
+import { getWindsorInstagramReport, readWindsorInstagramPilot, windsorInstagramContract } from './services/windsor-instagram-spend';
 import { readResendSpendEmail, verifyResendSpendWebhook } from "./services/resend-spend-email";
 import { inspectGa4CsvRevenueDamage } from "./utils/csv-revenue-damage-inventory";
 import { findHubspotConnectionSourceMappingMismatches, inspectGa4HubspotRevenueDamage } from "./utils/hubspot-revenue-damage-inventory";
@@ -24377,12 +24378,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
    */
   app.get('/api/campaigns/:id/ga4/instagram-spend', async (req, res) => {
     try {
-      if (!await ensureCampaignAccess(req as any, res as any, req.params.id)) return;
+      const campaign = await ensureCampaignAccess(req, res, req.params.id);
+      if (!campaign) return;
       const connection = await storage.getInstagramConnection(req.params.id);
       const sources = (await storage.getSpendSources(req.params.id, 'ga4')).filter(s => s.isActive !== false && s.sourceType === 'ad_platforms'
         && JSON.parse(s.mappingConfig || '{}').platform === 'instagram');
       const fivetran = connection?.method === 'fivetran' && connection.spendOnly && connection.sourceContractVersion === fivetranInstagramContract;
-      const connected = (!!fivetran && sources.length === 1) || (!!connection?.spendOnly && connection.method === 'oauth' && !!connection.accessToken
+      const windsor = connection?.method === 'windsor' && connection.spendOnly && connection.sourceContractVersion === windsorInstagramContract;
+      const connected = !!windsor || (!!fivetran && sources.length === 1) || (!!connection?.spendOnly && connection.method === 'oauth' && !!connection.accessToken
         && connection.sourceContractVersion === 'ga4_instagram_spend_v1' && connection.publisherPlatformFilter === 'instagram'
         && !!connection.expiresAt && new Date(connection.expiresAt).getTime() > Date.now());
       if (sources.length > 1) throw new Error('Multiple Instagram spend sources require review');
@@ -24391,8 +24394,25 @@ export async function registerRoutes(app: Express): Promise<Server> {
         ...(pendingSource ? { pendingSource: { id: pendingSource.id, mappingConfig: pendingSource.mappingConfig } } : {}),
         source: sources[0] ? { id: sources[0].id, mappingConfig: sources[0].mappingConfig } : null,
         conflict: !!connection && !connection.spendOnly, ...(fivetranInstagramEnabled() ? { fivetranAvailable: true } : {}),
-        ...(fivetran ? { provider: 'fivetran' } : {}) });
+        ...(fivetran ? { provider: 'fivetran' } : windsor ? { provider: 'windsor' } : {}),
+        ...(!connection && !sources.length && campaign.status === 'active' && campaign.ownerId === getActorId(req) && readWindsorInstagramPilot(campaign.id)
+          ? { windsorAvailable: true } : {}) });
     } catch { res.status(503).json({ error: 'Instagram connection status is unavailable. Try again.' }); }
+  });
+
+  app.post('/api/campaigns/:id/ga4/instagram-spend/windsor/connect', oauthRateLimiter, async (req, res) => {
+    try {
+      const campaign = await ensureCampaignAccess(req, res, req.params.id);
+      if (!campaign) return;
+      const ownerId = getActorId(req);
+      if (!ownerId || campaign.ownerId !== ownerId || !readWindsorInstagramPilot(campaign.id)) {
+        return res.status(404).json({ error: 'The Windsor pilot is unavailable for this campaign.' });
+      }
+      const ga4 = (await storage.getGA4Connections(campaign.id)).filter(c => c.isActive !== false && c.propertyId && c.importStartDate);
+      if (ga4.length !== 1) return res.status(409).json({ error: 'A saved Google Analytics import date range is required.' });
+      await storage.reserveWindsorInstagram(campaign.id, ownerId);
+      res.json({ success: true });
+    } catch (error: any) { res.status(409).json({ error: error?.message || 'Could not connect Windsor.' }); }
   });
 
   app.post('/api/campaigns/:id/ga4/instagram-spend/fivetran/connect', oauthRateLimiter, async (req, res) => {
@@ -24539,18 +24559,25 @@ export async function registerRoutes(app: Express): Promise<Server> {
     const connection = await storage.getInstagramConnection(campaign.id);
     const needsMeta = selectedCampaignIds?.length !== 0;
     const fivetran = connection?.method === 'fivetran';
-    const contract = fivetran ? fivetranInstagramContract : 'ga4_instagram_spend_v1';
-    if (!connection?.spendOnly || (!fivetran && connection.method !== 'oauth') || connection.campaignId !== campaign.id
+    const windsor = connection?.method === 'windsor';
+    const contract = fivetran ? fivetranInstagramContract : windsor ? windsorInstagramContract : 'ga4_instagram_spend_v1';
+    if (!connection?.spendOnly || (!fivetran && !windsor && connection.method !== 'oauth') || connection.campaignId !== campaign.id
       || connection.sourceContractVersion !== contract || connection.publisherPlatformFilter !== 'instagram'
-      || (!fivetran && needsMeta && !change && (!connection.accessToken || !connection.expiresAt || new Date(connection.expiresAt).getTime() <= Date.now()))) throw new Error('Reconnect Instagram spend to continue');
+      || (!fivetran && !windsor && needsMeta && !change && (!connection.accessToken || !connection.expiresAt || new Date(connection.expiresAt).getTime() <= Date.now()))) throw new Error('Reconnect Instagram spend to continue');
     const ga4 = (await storage.getGA4Connections(campaign.id)).filter(c => c.isActive !== false && c.propertyId);
     if (ga4.length !== 1 || !ga4[0].importStartDate) throw new Error('A saved GA4 import date range is required');
     const mapping = source ? JSON.parse(source.mappingConfig || '{}') : null;
     if (mapping && (mapping.platform !== 'instagram' || (mapping.provider === 'fivetran') !== fivetran
-      || mapping.adAccountId !== connection.adAccountId || mapping.connectionId !== connection.id
+      || (mapping.provider === 'windsor') !== windsor || mapping.adAccountId !== connection.adAccountId || mapping.connectionId !== connection.id
       || mapping.publisherPlatform !== 'instagram' || mapping.version !== 1)) throw new Error('Instagram spend source no longer matches this connection');
     const startDate = mapping?.startDate || String(ga4[0].importStartDate).slice(0, 10);
     const endDate = getReportingDateWindow(1, campaign.reportingTimeZone).endDate;
+    if (windsor) {
+      if (change) throw new Error('Disconnect Windsor before changing ad accounts.');
+      const report = await getWindsorInstagramReport(campaign.id, { accountId: connection.adAccountId,
+        startDate, endDate, currency: campaign.currency, timeZone: campaign.reportingTimeZone, selectedCampaignIds });
+      return { connection, report, ga4Connection: ga4[0], replacementConnection: undefined };
+    }
     if (fivetran) {
       if (change) throw new Error('Use Connect Meta to manage this ad account.');
       const window = { startDate, endDate, currency: campaign.currency, timeZone: campaign.reportingTimeZone || 'UTC' };
@@ -24645,7 +24672,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       const spendAccount = replacementConnection || connection;
       const mappingConfig = JSON.stringify({ platform: 'instagram', platformContext: 'ga4', version: 1, publisherPlatform: 'instagram',
-        ...(connection.method === 'fivetran' ? { provider: 'fivetran' } : {}),
+        ...(['fivetran', 'windsor'].includes(connection.method) ? { provider: connection.method } : {}),
         connectionId: connection.id, adAccountId: spendAccount.adAccountId,
         adAccountName: 'accountName' in report ? report.accountName : spendAccount.adAccountName, selectedCampaignIds: input.selectedCampaignIds,
         selectedCampaigns: report.campaigns.filter(c => input.selectedCampaignIds.includes(c.id)),

@@ -21,6 +21,7 @@ describe('Instagram spend desktop setup', () => {
     holdStatus?: boolean;
     holdPreview?: boolean;
     holdDisconnect?: boolean;
+    windsor?: boolean;
     fivetranPending?: boolean;
     fivetranMissing?: boolean;
     savedPending?: boolean;
@@ -59,10 +60,16 @@ describe('Instagram spend desktop setup', () => {
         await statusGate;
         return reply({ connected, accountName: 'Coffee ads', source: edit ? { id: 'source', mappingConfig: mapping } : null,
           ...(options.fivetranPending ? { provider: 'fivetran', accountId: '123', fivetranAvailable: true } : {}),
+          ...(options.windsor ? connected ? { provider: 'windsor' } : { windsorAvailable: true, fivetranAvailable: true } : {}),
           ...(options.savedPending ? { pendingSource: { id: 'recent-source', mappingConfig: JSON.stringify({
             ...JSON.parse(mapping), historyLoading: true, recentStartDate: '2026-12-03', recentEndDate: '2026-12-04',
             selectedCampaigns: [{ id: '11', name: 'Coffee', spend: 1.92 }],
           }) } } : {}) });
+      }
+      if (options.windsor && url.pathname.endsWith('/instagram-spend/windsor/connect')) {
+        writes.push({ path: url.pathname, method: request.method(), body: request.postDataJSON() });
+        connected = true;
+        return reply({ success: true });
       }
       if (url.pathname.endsWith('/instagram-spend/account')) {
         writes.push({ path: url.pathname, method: request.method(), body: request.postDataJSON() });
@@ -120,6 +127,24 @@ describe('Instagram spend desktop setup', () => {
       await f.page.getByRole('button', { name: 'Back', exact: true }).click(); await browserExpect(f.page.getByText('Google Ads', { exact: true })).toBeVisible(); expect(f.writes).toEqual([]);
     } finally { await f.close(); }
   });
+  it('opens the configured Windsor pilot, loads campaigns automatically, and saves through the Instagram source', async () => {
+    const f = await fixture(false, false, true, { windsor: true });
+    try {
+      await f.page.getByText('Instagram', { exact: true }).click();
+      await browserExpect(f.page.getByRole('button', { name: 'Connect Meta', exact: true })).toHaveCount(0);
+      await f.page.getByRole('button', { name: 'Connect Windsor' }).click();
+      await browserExpect(f.page.getByText('Connected: Coffee ads')).toBeVisible();
+      await f.page.getByText('Coffee', { exact: true }).click();
+      await f.page.getByRole('button', { name: 'Import spend', exact: true }).click();
+      await browserExpect.poll(() => f.page.evaluate(() => (window as any).saved)).toBe(true);
+      expect(f.previews).toEqual([{}]);
+      expect(f.writes).toMatchObject([
+        { method: 'POST', path: '/api/campaigns/fixture/ga4/instagram-spend/windsor/connect' },
+        { method: 'POST', path: '/api/campaigns/fixture/ga4/instagram-spend/process', body: { selectedCampaignIds: ['11'] } },
+      ]);
+    } finally { await f.close(); }
+  });
+
   it('offers Reconnect Meta for a removed connector and resumes setup after authorization', async () => {
     const f = await fixture(false, false, true, { fivetranPending: true, fivetranMissing: true });
     try {

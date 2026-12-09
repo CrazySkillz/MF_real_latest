@@ -84,7 +84,10 @@ export function InstagramSpendSetup({ campaignId, sourceId, initialMappingConfig
   const savedSource = status?.source ?? status?.pendingSource;
   const existingId = sourceId || savedSource?.id;
   const usesFivetran = status?.provider === 'fivetran';
-  const canStartFivetran = status?.fivetranAvailable && !status?.conflict && (usesFivetran || (!isEditing && !connected));
+  const usesWindsor = status?.provider === 'windsor';
+  const canStartWindsor = status?.windsorAvailable && !isEditing;
+  const canStartFivetran = !canStartWindsor && !usesWindsor && status?.fivetranAvailable && !status?.conflict
+    && (usesFivetran || (!isEditing && !connected));
   const sourceVersion = existingId ? { sourceId: existingId, expectedSourceMappingConfig: savedSource?.mappingConfig } : {};
   async function request(url: string, body?: any, headers?: Record<string, string>, method?: string) {
     const id = generation.current;
@@ -117,7 +120,7 @@ export function InstagramSpendSetup({ campaignId, sourceId, initialMappingConfig
   async function loadSetup() {
     const data = await loadStatus();
     if (data.conflict) return;
-    if (((sourceId || data.source) && data.connected) || data.pendingSource) await loadPreview();
+    if (((sourceId || data.source || data.provider === 'windsor') && data.connected) || data.pendingSource) await loadPreview();
     else if (!sourceId && !data.source && data.provider === 'fivetran' && data.accountId) await checkFivetranCampaigns();
   }
   useEffect(() => {
@@ -239,7 +242,11 @@ export function InstagramSpendSetup({ campaignId, sourceId, initialMappingConfig
         </AlertDialogContent></AlertDialog>}
       {canStartFivetran && <Button variant={usesFivetran ? 'outline' : 'default'} disabled={busy}
         onClick={usesFivetran ? connectFivetran : () => setChoosingMetaAccount(true)}>{usesFivetran ? 'Reconnect Meta' : 'Connect Meta'}</Button>}
-      {!usesFivetran && <Button variant={connected || canStartFivetran ? 'outline' : 'default'} disabled={busy || !status} onClick={connect}>{isEditing ? 'Reconnect/Change account' : connected ? 'Reconnect / Change account' : 'Connect Instagram'}</Button>}
+      {canStartWindsor && <Button disabled={busy} onClick={() => void run(async () => {
+        await request(base + '/windsor/connect', {});
+        await loadSetup();
+      })}>Connect Windsor</Button>}
+      {!usesFivetran && !usesWindsor && !canStartWindsor && <Button variant={connected || canStartFivetran ? 'outline' : 'default'} disabled={busy || !status} onClick={connect}>{isEditing ? 'Reconnect/Change account' : connected ? 'Reconnect / Change account' : 'Connect Instagram'}</Button>}
       {!fivetranMissing && (status?.connected || usesFivetran) && !isEditing && <Button disabled={busy} onClick={() => void run(usesFivetran ? checkFivetranCampaigns : loadPreview)}>{preview ? 'Reload campaigns' : 'Load campaigns'}</Button>}
     </div>}
     {choosingMetaAccount && canStartFivetran && !usesFivetran && <form className="space-y-3" onSubmit={event => { event.preventDefault(); connectFivetran(); }}>
@@ -250,7 +257,7 @@ export function InstagramSpendSetup({ campaignId, sourceId, initialMappingConfig
       <Button type="submit" disabled={busy || !/^\d{1,32}$/.test(metaAccountId.trim())}>Continue to Meta</Button>
     </form>}
     {usesFivetran && !fivetranMissing && !isEditing && !details && <p className="text-sm text-muted-foreground">After authorizing in Meta, the first sync can take a while. Use Load campaigns to check when your campaigns are ready.</p>}
-    {status && !status.conflict && !pending && !isEditing && !usesFivetran && !choosingMetaAccount && <form className="space-y-3 border-t pt-4" onSubmit={event => {
+    {status && !status.conflict && !pending && !isEditing && !usesFivetran && !usesWindsor && !canStartWindsor && !choosingMetaAccount && <form className="space-y-3 border-t pt-4" onSubmit={event => {
       event.preventDefault();
       if (busy || !reportLink.trim()) return;
       void run(async () => {
@@ -283,7 +290,7 @@ export function InstagramSpendSetup({ campaignId, sourceId, initialMappingConfig
         {!details.campaigns.length && <p className="p-3">No campaigns found in this ad account.</p>}
       </div>
       <p>{details.historyLoading ? 'Selected recent spend received' : 'Selected Instagram spend'}: <strong>{money(details.campaigns.filter(c => selected.includes(c.id)).reduce((sum, c) => sum + c.spend, 0))}</strong></p>
-      <p className="text-sm text-muted-foreground">Saved selections update automatically at the campaign’s existing scheduled refreshes.</p>
+      <p className="text-sm text-muted-foreground">{usesWindsor ? 'Scheduled refreshes read the latest spend Windsor has available.' : 'Saved selections update automatically at the campaign’s existing scheduled refreshes.'}</p>
       <Button disabled={!canSave} onClick={() => void run(async () => {
         if (!preview || !canSave) return;
         const importId = !existingId ? getFinancialImportRequestId(campaignId, 'spend:instagram') : undefined;

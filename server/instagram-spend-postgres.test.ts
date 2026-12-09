@@ -124,6 +124,45 @@ describe.skipIf(!url)('Instagram spend atomic persistence', () => {
     expect(after.spend_sources.find((r: any) => r.id === 'source-a').is_active).toBe(false);
     expect(after.campaigns).toEqual(before.campaigns); await expect(save('source-a', options)).rejects.toThrow(); expect(await inventory()).toEqual(after);
   });
+  it('binds Windsor to one owned campaign and updates and disconnects only its Instagram source', async () => {
+    const campaignId = randomUUID();
+    await database.current.insert(schema.campaigns).values({ id: campaignId, name: 'Pilot', ownerId: 'owner-a',
+      currency: 'EUR', status: 'active', reportingTimeZone: 'Europe/London' });
+    await database.current.insert(schema.ga4Connections).values({ id: 'ga4-pilot', campaignId,
+      propertyId: '123', method: 'oauth', isActive: true, importStartDate: '2025-12-01' });
+    vi.stubEnv('WINDSOR_API_KEY', 'fixture-key');
+    vi.stubEnv('WINDSOR_INSTAGRAM_PILOT', JSON.stringify({ campaignId,
+      adAccountId: '123', adAccountName: 'Pilot ads', metaCampaignId: '11' }));
+    try {
+      await expect(storage.reserveWindsorInstagram('b', 'owner-b')).rejects.toThrow('unavailable');
+      await expect(storage.reserveWindsorInstagram(campaignId, 'owner-b')).rejects.toThrow('you own');
+      await storage.reserveWindsorInstagram(campaignId, 'owner-a');
+      const connection = (await storage.getInstagramConnection(campaignId))!;
+      await storage.reserveWindsorInstagram(campaignId, 'owner-a');
+      expect(await storage.getInstagramConnection(campaignId)).toMatchObject({ id: connection.id, method: 'windsor', spendOnly: true, accessToken: null });
+      const campaign = await storage.getCampaign(campaignId);
+      const ga4Connection = (await storage.getGA4Connections(campaignId))[0];
+      const input = { ...source, campaignId, mappingConfig: JSON.stringify({ platform: 'instagram', provider: 'windsor',
+        version: 1, connectionId: connection.id, adAccountId: '123', selectedCampaignIds: ['11'] }) };
+      const options = { instagramSpend: { campaign, connection, ga4Connection } };
+      const records = [{ campaignId, date: '2026-12-03', spend: '1.50', currency: 'EUR', sourceType: 'ad_platforms' }];
+      const saved = await storage.replaceSpendSourceWithRecords(campaignId, null, 'ad_platforms', 'ga4', input, records, undefined, options);
+      const updated = await storage.replaceSpendSourceWithRecords(campaignId, saved.id, 'ad_platforms', 'ga4', input,
+        [{ ...records[0], spend: '1.92' }], input.mappingConfig, options);
+      expect(updated.id).toBe(saved.id);
+      expect(await storage.getSpendTotalForRange(campaignId, '2026-12-03', '2026-12-03', 'ga4')).toMatchObject({ totalSpend: 1.92 });
+      const otherBefore = (await inventory()).spend_records.filter((row: any) => row.campaign_id !== campaignId);
+      await storage.disconnectInstagramSpend(campaignId);
+      expect(await storage.getInstagramConnection(campaignId)).toBeUndefined();
+      expect((await inventory()).spend_records).toEqual(otherBefore);
+      await expect(storage.replaceSpendSourceWithRecords(campaignId, saved.id, 'ad_platforms', 'ga4', input, records,
+        input.mappingConfig, options)).rejects.toThrow('inputs changed');
+    } finally {
+      vi.stubEnv('WINDSOR_API_KEY', undefined);
+      vi.stubEnv('WINDSOR_INSTAGRAM_PILOT', undefined);
+    }
+  });
+
   it('keeps verified recent spend outside totals until the same source is promoted', async () => {
     await storage.disconnectInstagramSpend('a');
     const connection = await storage.reserveFivetranInstagram('a', 'owner-a', '555');

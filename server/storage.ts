@@ -1,4 +1,5 @@
 import { billingCustomers, billingEnrollments, googleSheetsClientServiceAccounts, type BillingEnrollment, type GoogleSheetsClientServiceAccount } from "@shared/schema";
+import { readWindsorInstagramPilot, windsorInstagramContract } from './services/windsor-instagram-spend';
 import { getGoogleSheetsClientServiceAccountEmail } from "./utils/google-sheets-service-account";
 import { INSTAGRAM_SPEND_EMAIL_METHOD, INSTAGRAM_SPEND_EMAIL_SOURCE_PREFIX, InstagramSpendEmailError, instagramSpendEmailDay, mergeInstagramSpendEmailDays, type InstagramSpendReportBinding, type InstagramSpendEmailDay } from "./utils/instagram-spend-email";
 import { deleteFivetranInstagram, fivetranInstagramContract, FivetranInstagramError, readPendingFivetranSpend, type FivetranInstagramScope } from './services/fivetran-instagram-spend';
@@ -216,6 +217,7 @@ export type GA4RefreshWriteInput = {
 
 function isInstagramSpendProvider(link: any, provider?: string): boolean {
   if (!link?.spendOnly) return false;
+  if (provider === 'windsor') return link.method === 'windsor' && link.sourceContractVersion === windsorInstagramContract;
   return provider === 'fivetran'
     ? link.method === 'fivetran' && link.sourceContractVersion === fivetranInstagramContract && Boolean(link.fivetranConnectionId)
     : link.method === 'oauth' && link.sourceContractVersion === 'ga4_instagram_spend_v1';
@@ -452,6 +454,7 @@ export interface IStorage {
   getInstagramConnection(campaignId: string): Promise<InstagramConnection | undefined>;
   saveInstagramSpendConnection(campaignId: string, connection: InsertInstagramConnection, expectedId: string | null): Promise<InstagramConnection>;
   reserveFivetranInstagram(campaignId: string, ownerId: string, adAccountId: string, missing?: { id: string; fivetranConnectionId: string }): Promise<InstagramConnection>;
+  reserveWindsorInstagram(campaignId: string, ownerId: string): Promise<void>;
   configureFivetranInstagram<T>(campaignId: string, ownerId: string, expectedId: string, configure: (connection: FivetranInstagramScope) => Promise<T & { connectionId?: string }>): Promise<T>;
   disconnectInstagramSpend(campaignId: string): Promise<void>;
   createInstagramConnection(connection: InsertInstagramConnection): Promise<InstagramConnection>;
@@ -5793,6 +5796,26 @@ export class DatabaseStorage implements IStorage {
     return hydrateDecryptedTokens(connection) as any;
   }
 
+  async reserveWindsorInstagram(campaignId: string, ownerId: string): Promise<void> {
+    const pilot = readWindsorInstagramPilot(campaignId);
+    if (!pilot) throw new Error('The Windsor pilot is unavailable for this campaign.');
+    await db.transaction(async (tx: any) => {
+      const [parent] = await tx.select().from(campaigns).where(eq(campaigns.id, campaignId)).for('update');
+      if (!parent || parent.ownerId !== ownerId || parent.status !== 'active') throw new Error('Open an active campaign you own to connect Windsor.');
+      const links = await tx.select().from(instagramConnections).where(eq(instagramConnections.campaignId, campaignId));
+      if (links.length === 1 && isInstagramSpendProvider(links[0], 'windsor') && links[0].adAccountId === pilot.adAccountId) return;
+      if (links.length) throw new Error('Disconnect the existing Instagram spend connection before connecting Windsor.');
+      const sources: SpendSource[] = await tx.select().from(spendSources).where(and(eq(spendSources.campaignId, campaignId), spendPlatformContextPredicate('ga4')));
+      if (sources.some(source => readPendingFivetranSpend(source) || (source.isActive &&
+          (source.id.startsWith(INSTAGRAM_SPEND_EMAIL_SOURCE_PREFIX) || (source.sourceType === 'ad_platforms' &&
+          (source.displayName === 'Instagram' || JSON.parse(source.mappingConfig || '{}').platform === 'instagram')))))) {
+        throw new Error('Remove the existing Instagram spend source before connecting Windsor.');
+      }
+      await tx.insert(instagramConnections).values({ campaignId, adAccountId: pilot.adAccountId, adAccountName: pilot.adAccountName,
+        method: 'windsor', spendOnly: true, publisherPlatformFilter: 'instagram', sourceContractVersion: windsorInstagramContract });
+    });
+  }
+
   async reserveFivetranInstagram(campaignId: string, ownerId: string, adAccountId: string, missing?: { id: string; fivetranConnectionId: string }): Promise<InstagramConnection> {
     return db.transaction(async (tx: any) => {
       const [parent] = await tx.select().from(campaigns).where(eq(campaigns.id, campaignId)).for('update');
@@ -5870,7 +5893,7 @@ export class DatabaseStorage implements IStorage {
     return this.writeGA4RefreshInputChange(campaignId, async tx => {
       const [parent] = await tx.select().from(campaigns).where(eq(campaigns.id, campaignId)).for('update');
       const current = await tx.select().from(instagramConnections).where(eq(instagramConnections.campaignId, campaignId)).for('update');
-      if (!parent?.ownerId || current.length > 1 || (current[0]?.id || null) !== expectedId || (current[0] && (!current[0].spendOnly || current[0].method === 'fivetran'))) throw new Error('Instagram connection changed or is used by Connected Platforms');
+      if (!parent?.ownerId || current.length > 1 || (current[0]?.id || null) !== expectedId || (current[0] && (!current[0].spendOnly || ['fivetran', 'windsor'].includes(current[0].method)))) throw new Error('Instagram connection changed or is used by Connected Platforms');
       const sources = await tx.select().from(spendSources).where(and(eq(spendSources.campaignId, campaignId), eq(spendSources.isActive, true), spendPlatformContextPredicate('ga4')));
       if (sources.some((s: any) => s.sourceType === 'ad_platforms' && JSON.parse(s.mappingConfig || '{}').platform === 'instagram') && current[0]?.adAccountId !== connection.adAccountId) throw new Error('Remove the existing Instagram spend source before changing ad accounts');
       const values = { ...connection, campaignId, method: 'oauth', spendOnly: true, publisherPlatformFilter: 'instagram', sourceContractVersion: 'ga4_instagram_spend_v1', accessToken: null, refreshToken: null,
@@ -5894,7 +5917,7 @@ export class DatabaseStorage implements IStorage {
         await tx.update(spendSources).set({ isActive: false }).where(and(eq(spendSources.campaignId, campaignId), inArray(spendSources.id, ids)));
       }
       await tx.delete(instagramConnections).where(and(eq(instagramConnections.campaignId, campaignId), eq(instagramConnections.spendOnly, true)));
-      return ids.length > 0 || connections.some((connection: any) => connection.method !== 'fivetran');
+      return ids.length > 0 || connections.some((connection: any) => !['fivetran', 'windsor'].includes(connection.method));
     }, 0, false, true, undefined, true);
   }
 

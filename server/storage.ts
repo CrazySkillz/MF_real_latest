@@ -3049,12 +3049,11 @@ export class DatabaseStorage implements IStorage {
       if (records.length) await tx.insert(spendRecords).values(records.map((record) => ({ ...record, campaignId, spendSourceId: sourceId, sourceType })) as any);
       return savedSource;
     };
-    if (guarded) return this.writeWithGA4RefreshOwnership(options.refreshScope, save);
-    if (platformContext !== 'ga4' || staging) return db.transaction(save);
-    if (options.instagramSpend?.connection.method === 'windsor') {
+    if (!guarded && platformContext === 'ga4' && !staging && options.instagramSpend?.connection.method === 'windsor') {
       return this.writeGA4RefreshInputChange(campaignId, save, 0, false, false, undefined, false, 'scheduled_spend');
     }
-    return this.writeGA4RefreshInputChange(campaignId, save, 0, false, true, undefined, true);
+    return guarded ? this.writeWithGA4RefreshOwnership(options.refreshScope, save)
+      : platformContext === 'ga4' && !staging ? this.writeGA4RefreshInputChange(campaignId, save, 0, false, true, undefined, true) : db.transaction(save);
   }
 
   async replaceSpendRecordsForSource(campaignId: string, sourceId: string, sourceType: string, platformContext: SpendPlatformContext, records: Array<Omit<InsertSpendRecord, 'spendSourceId'>>, expectedSourceMappingConfig?: string | null, options: GA4RefreshWriteInput = {}): Promise<void> {

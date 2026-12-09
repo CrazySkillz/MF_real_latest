@@ -32,7 +32,7 @@ import { INSTAGRAM_SPEND_EMAIL_PATH, INSTAGRAM_SPEND_EMAIL_SOURCE_PREFIX, Instag
 import { activateFivetranInstagram, fivetranInstagramCallbackPath, fivetranInstagramContract, fivetranInstagramEnabled,
   FivetranInstagramError, getFivetranInstagramPreview, getFivetranInstagramReport, provisionFivetranInstagram, readPendingFivetranSpend } from './services/fivetran-instagram-spend';
 import { downloadMetaSpendReport } from "./services/meta-spend-report";
-import { getWindsorInstagramReport, readWindsorInstagramPilot, windsorInstagramContract } from './services/windsor-instagram-spend';
+import { getWindsorInstagramReport, readWindsorInstagramPilot, windsorInstagramContract, WindsorInstagramReadError } from './services/windsor-instagram-spend';
 import { readResendSpendEmail, verifyResendSpendWebhook } from "./services/resend-spend-email";
 import { inspectGa4CsvRevenueDamage } from "./utils/csv-revenue-damage-inventory";
 import { findHubspotConnectionSourceMappingMismatches, inspectGa4HubspotRevenueDamage } from "./utils/hubspot-revenue-damage-inventory";
@@ -24658,8 +24658,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const change = input.accountChange ? { ...input.accountChange, req } : undefined;
       const result = await loadInstagramSpendReport(campaign, source, input.selectedCampaignIds, change, !!pending || !!input.importRecent)
         .catch(error => {
-          if (scheduledRead && source && JSON.parse(source.mappingConfig || '{}').provider === 'fivetran'
-              && error instanceof FivetranInstagramError && error.waitingForSync) return null;
+          if (scheduledRead && source) {
+            const provider = JSON.parse(source.mappingConfig || '{}').provider;
+            if ((provider === 'fivetran' && error instanceof FivetranInstagramError && error.waitingForSync) ||
+                (provider === 'windsor' && error instanceof WindsorInstagramReadError)) return null;
+          }
           throw error;
         });
       if (!result) return res.json({ success: true, sourceId: source!.id, retained: true });

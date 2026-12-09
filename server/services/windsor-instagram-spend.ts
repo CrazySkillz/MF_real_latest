@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { normalizeFivetranInstagramReport } from './fivetran-instagram-spend';
 
 export const windsorInstagramContract = 'ga4_instagram_windsor_pilot_v1';
+export class WindsorInstagramReadError extends Error {}
 
 const id = z.string().regex(/^\d{1,32}$/);
 const pilotSchema = z.object({
@@ -66,29 +67,29 @@ export async function getWindsorInstagramReport(campaignId: string, scope: {
     const response = await fetch('https://connectors.windsor.ai/facebook?' + query, {
       redirect: 'error', signal: AbortSignal.timeout(90_000), headers: { Accept: 'application/json' },
     });
-    if (!response.ok) throw new Error(retained);
+    if (!response.ok) throw new WindsorInstagramReadError(retained);
     payload = await response.json();
   } catch {
     // Network and parsing errors can contain the query URL, which carries the key.
-    throw new Error(retained);
+    throw new WindsorInstagramReadError(retained);
   }
   const parsed = reportSchema.safeParse(payload);
-  if (!parsed.success) throw new Error(retained);
+  if (!parsed.success) throw new WindsorInstagramReadError(retained);
   const zone = (value: string) => new Intl.DateTimeFormat('en', { timeZone: value }).resolvedOptions().timeZone;
-  const facts = parsed.data.data.map(row => {
-    if (String(row.campaign_id) !== pilot.metaCampaignId || zone(row.account_timezone) !== zone(scope.timeZone)) {
-      throw new Error('The Windsor report did not match the selected campaign or reporting time zone. Saved spend has been retained.');
-    }
-    return {
-      day: row.date, account_id: String(row.account_id).replace(/^act_/, ''), campaign_id: String(row.campaign_id),
-      campaign_name: row.campaign, publisher_platform: row.publisher_platform, account_currency: row.account_currency, spend: String(row.spend),
-    };
-  });
-
   try {
+    const targetZone = zone(scope.timeZone);
+    const facts = parsed.data.data.map(row => {
+      if (String(row.campaign_id) !== pilot.metaCampaignId || zone(row.account_timezone) !== targetZone) {
+        throw new WindsorInstagramReadError(retained);
+      }
+      return {
+        day: row.date, account_id: String(row.account_id).replace(/^act_/, ''), campaign_id: String(row.campaign_id),
+        campaign_name: row.campaign, publisher_platform: row.publisher_platform, account_currency: row.account_currency, spend: String(row.spend),
+      };
+    });
     return { ...normalizeFivetranInstagramReport(facts, scope), currency: scope.currency, timeZone: scope.timeZone,
       startDate: scope.startDate, endDate: scope.endDate };
   } catch {
-    throw new Error(retained);
+    throw new WindsorInstagramReadError(retained);
   }
 }

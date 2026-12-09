@@ -7,7 +7,7 @@ import { assertGA4InsightsFinancialCurrencyScope } from '../shared/ga4-insights'
 import { decryptString, encryptString } from './utils/tokenVault';
 import { downloadMetaSpendReport } from './services/meta-spend-report';
 import { fivetranInstagramCallbackPath, fivetranInstagramContract, FivetranInstagramError, readPendingFivetranSpend } from './services/fivetran-instagram-spend';
-import { windsorInstagramContract } from './services/windsor-instagram-spend';
+import { windsorInstagramContract, WindsorInstagramReadError } from './services/windsor-instagram-spend';
 import { INSTAGRAM_SPEND_EMAIL_SOURCE_PREFIX, InstagramSpendEmailError, instagramSpendReportBinding, readInstagramSpendEmailReport } from './utils/instagram-spend-email';
 
 const input = { adAccountId: '123', startDate: '2026-11-01', endDate: '2026-11-02', currency: 'EUR', timeZone: 'Europe/London', selectedCampaignIds: ['11'] };
@@ -106,7 +106,7 @@ function routeFixture(fivetranEnabled = false) {
     readPendingFivetranSpend, getFivetranInstagramPreview: fivetranPreview, getReportingDateWindow: () => ({ endDate: '2026-11-02' }), getActorId,
     fivetranInstagramCallbackPath, fivetranInstagramContract, FivetranInstagramError, fivetranInstagramEnabled: () => fivetranEnabled, process: { env: { APP_BASE_URL: 'https://app.mimosaas.app' } },
     getFivetranInstagramReport: fivetranReport,
-    getWindsorInstagramReport: windsorReport, readWindsorInstagramPilot: windsorPilot, windsorInstagramContract,
+    getWindsorInstagramReport: windsorReport, readWindsorInstagramPilot: windsorPilot, windsorInstagramContract, WindsorInstagramReadError,
     downloadMetaSpendReport, INSTAGRAM_SPEND_EMAIL_SOURCE_PREFIX, InstagramSpendEmailError, instagramSpendReportBinding, readInstagramSpendEmailReport,
     prepareGa4FinancialImport: vi.fn(async () => false), replayGa4FinancialImport: vi.fn(async () => false), recalcCampaignSpend: recalc, recomputeGA4SpendBeforeResponse: recompute,
     decryptString, require: () => ({ MetaGraphAPIClient: class { getInstagramSpendReport = provider; getInstagramSpendAccount = account; } }) };
@@ -268,8 +268,8 @@ describe('Instagram spend lifecycle routes', () => {
     const scope = { campaignId: 'campaign-a', work: { id: 'work', leaseToken: 'private' } };
     f.metadata.mockReturnValue({ refreshScope: scope });
     const body = { sourceId: 'source-a', selectedCampaignIds: ['11'], expectedSourceMappingConfig: mappingConfig };
-    f.windsorReport.mockRejectedValueOnce(new Error('Windsor temporarily unavailable'));
-    expect((await f.invoke('/process', body)).code).toBe(409);
+    f.windsorReport.mockRejectedValueOnce(new WindsorInstagramReadError('Windsor temporarily unavailable'));
+    expect((await f.invoke('/process', body)).data).toMatchObject({ success: true, sourceId: 'source-a', retained: true });
     expect(f.storage.replaceSpendSourceWithRecords).not.toHaveBeenCalled();
     expect((await f.invoke('/process', body)).data).toMatchObject({ sourceId: 'source-a', totalSpend: 12.3 });
     const args = f.storage.replaceSpendSourceWithRecords.mock.calls[0];

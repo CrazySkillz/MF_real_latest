@@ -115,6 +115,36 @@ describe('Instagram spend through Fivetran', () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
+  it.each([204, 404])('finishes disconnect when Fivetran DELETE returns %s', async status => {
+    const fetch = vi.fn().mockResolvedValueOnce(response(remote())).mockResolvedValueOnce(new Response(null, { status }));
+    vi.stubGlobal('fetch', fetch);
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    try {
+      await expect(deleteFivetranInstagram(scope)).resolves.toBeUndefined();
+      expect(timeout.mock.calls.map(([milliseconds]) => milliseconds)).toEqual([10_000, 65_000]);
+    } finally { timeout.mockRestore(); }
+    expect(fetch.mock.calls.map(([, options]) => options.method)).toEqual(['GET', 'DELETE']);
+  });
+
+  it.each([true, false])('checks the exact connector after a DELETE timeout (provider removed it: %s)', async removed => {
+    const fetch = vi.fn().mockResolvedValueOnce(response(remote()))
+      .mockRejectedValueOnce(new DOMException('The operation was aborted due to timeout', 'TimeoutError'))
+      .mockResolvedValueOnce(removed ? new Response(null, { status: 404 }) : response(remote()));
+    vi.stubGlobal('fetch', fetch);
+    const disconnect = expect(deleteFivetranInstagram(scope));
+    if (removed) await disconnect.resolves.toBeUndefined();
+    else await disconnect.rejects.toThrow('Fivetran has not confirmed the disconnect yet.');
+    expect(fetch.mock.calls.map(([, options]) => options.method)).toEqual(['GET', 'DELETE', 'GET']);
+    expect(new Set(fetch.mock.calls.map(([url]) => url)).size).toBe(1);
+  });
+
+  it('finishes local cleanup on retry when Fivetran already removed the connector', async () => {
+    const fetch = vi.fn().mockResolvedValueOnce(new Response(null, { status: 404 }));
+    vi.stubGlobal('fetch', fetch);
+    await expect(deleteFivetranInstagram(scope)).resolves.toBeUndefined();
+    expect(fetch.mock.calls.map(([, options]) => options.method)).toEqual(['GET']);
+  });
+
   it('previews committed recent spend during backfill without allowing a full import', async () => {
     const syncing = remote({ succeeded_at: null, status: { setup_state: 'connected', sync_state: 'syncing', is_historical_sync: true,
       warnings: [{ code: 'facebook_entities_skipped', message: 'Skipped Entities' }] } });

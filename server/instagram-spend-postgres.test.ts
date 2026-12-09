@@ -155,6 +155,44 @@ describe.skipIf(!url)('Instagram spend atomic persistence', () => {
     expect(after.spend_records.filter((row: any) => row.spend_source_id !== staged.id)).toEqual(before.spend_records);
   });
 
+  it('keeps recent spend after an unconfirmed disconnect and removes only that connection on retry', async () => {
+    await storage.disconnectInstagramSpend('a');
+    const connection = await storage.reserveFivetranInstagram('a', 'owner-a', '555');
+    await storage.configureFivetranInstagram('a', 'owner-a', connection.id, async () => ({ connectionId: 'remote-a' }));
+    const options = await guard();
+    const recent = { ...source, isActive: false, mappingConfig: JSON.stringify({
+      platform: 'instagram', platformContext: 'ga4', provider: 'fivetran', connectionId: connection.id, adAccountId: '555',
+      selectedCampaignIds: ['11'], historyLoading: true, amount: 1.92, currency: 'EUR',
+      recentStartDate: '2026-12-03', recentEndDate: '2026-12-04',
+    }) };
+    const pending = await storage.replaceSpendSourceWithRecords('a', null, 'ad_platforms', 'ga4', recent, [], undefined,
+      { instagramSpend: { ...options.instagramSpend, historyLoading: true } } as any);
+    const before = await inventory();
+    vi.stubEnv('FIVETRAN_API_KEY', 'test-key');
+    vi.stubEnv('FIVETRAN_API_SECRET', 'test-secret');
+    vi.stubEnv('FIVETRAN_DESTINATION_GROUP_ID', 'group-a');
+    const status = () => Response.json({ data: {
+      id: 'remote-a', group_id: 'group-a', service: 'facebook_ads', schema: fivetranInstagramSchema(connection.id), paused: false,
+      status: { setup_state: 'connected', sync_state: 'syncing', is_historical_sync: true },
+      config: { sync_mode: 'SpecificAccounts', accounts: ['555'] },
+    } });
+    const fetch = vi.fn().mockResolvedValueOnce(status()).mockRejectedValueOnce(new DOMException('Timed out', 'TimeoutError'))
+      .mockResolvedValueOnce(status()).mockResolvedValueOnce(new Response(null, { status: 404 }));
+    vi.stubGlobal('fetch', fetch);
+    try {
+      await expect(storage.disconnectInstagramSpend('a')).rejects.toThrow('has not confirmed');
+      expect(await inventory()).toEqual(before);
+      await storage.disconnectInstagramSpend('a');
+    } finally { vi.unstubAllGlobals(); }
+    expect(fetch.mock.calls.map(([, options]) => options.method)).toEqual(['GET', 'DELETE', 'GET', 'GET']);
+    expect(await storage.getPendingFivetranSpendSource('a')).toBeUndefined();
+    const after = await inventory();
+    expect(after.spend_sources.filter((row: any) => row.id !== pending.id)).toEqual(before.spend_sources.filter((row: any) => row.id !== pending.id));
+    expect(after.spend_records).toEqual(before.spend_records);
+    expect(after.instagram_connections).toEqual(before.instagram_connections.filter((row: any) => row.id !== connection.id));
+    expect(after.campaigns).toEqual(before.campaigns);
+  });
+
   it('reserves one Fivetran account, saves only its spend and removes its connector with the source', async () => {
     await storage.disconnectInstagramSpend('a');
     await expect(storage.reserveFivetranInstagram('a', 'owner-b', '555')).rejects.toThrow('campaign you own');

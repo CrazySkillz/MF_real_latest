@@ -20,15 +20,17 @@ describe('Instagram spend desktop setup', () => {
   async function fixture(edit = false, connected = false, authorizeSavedAccount = true, options: {
     holdStatus?: boolean;
     holdPreview?: boolean;
+    holdDisconnect?: boolean;
     fivetranPending?: boolean;
     savedPending?: boolean;
     previewFailure?: 'failed' | 'malformed';
   } = {}) {
     const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, serviceWorkers: 'block' }), page = await context.newPage();
     const writes: any[] = [], previews: any[] = [], errors: string[] = []; let reconnected = false;
-    let releaseStatus = () => {}, releasePreview = () => {};
+    let releaseStatus = () => {}, releasePreview = () => {}, releaseDisconnect = () => {};
     const statusGate = options.holdStatus && new Promise<void>(resolve => { releaseStatus = resolve; });
     const previewGate = options.holdPreview && new Promise<void>(resolve => { releasePreview = resolve; });
+    const disconnectGate = options.holdDisconnect && new Promise<void>(resolve => { releaseDisconnect = resolve; });
     page.setDefaultTimeout(5000); page.on('pageerror', e => errors.push(e.message));
     await context.route('**/*', async route => {
       const request = route.request(), url = new URL(request.url());
@@ -73,7 +75,11 @@ describe('Instagram spend desktop setup', () => {
           currency: 'EUR', startDate: '2026-12-03', endDate: '2026-12-04', timeZone: 'Europe/London', historyLoading: true });
         return reply({ campaigns: options.previewFailure === 'malformed' ? [null] : campaigns, currency: 'EUR', startDate: '2025-12-01', endDate: '2026-12-01', timeZone: 'Europe/London' });
       }
-      if (url.pathname.endsWith('/instagram-spend/process') || request.method() === 'DELETE') { writes.push({ path: url.pathname, method: request.method(), body: request.postDataJSON() }); return reply({ success: true, ...(options.fivetranPending ? { historyLoading: true } : {}) }); }
+      if (url.pathname.endsWith('/instagram-spend/process') || request.method() === 'DELETE') {
+        writes.push({ path: url.pathname, method: request.method(), body: request.postDataJSON() });
+        if (request.method() === 'DELETE') await disconnectGate;
+        return reply({ success: true, ...(options.fivetranPending ? { historyLoading: true } : {}) });
+      }
       if (request.method() !== 'GET') { errors.push('Unexpected mutation: ' + url.pathname); return route.abort(); }
       if (url.pathname.endsWith('/spend-sources')) return reply({ success: true, sources: [] });
       if (url.pathname.endsWith('/status')) return reply({ connected: false });
@@ -82,7 +88,8 @@ describe('Instagram spend desktop setup', () => {
       errors.push('Unexpected request: ' + url.pathname); return route.abort();
     });
     await page.goto('https://instagram-spend.fixture/');
-    return { page, writes, previews, releaseStatus, releasePreview, close: async () => {
+    return { page, writes, previews, releaseStatus, releasePreview, releaseDisconnect, close: async () => {
+      releaseDisconnect();
       releaseStatus();
       releasePreview();
       await context.close();
@@ -234,12 +241,19 @@ describe('Instagram spend desktop setup', () => {
     }
     finally { await f.close(); }
   });
-  it('cancels disconnect without writes and confirms only the scoped disconnect', async () => {
-    const f = await fixture(true, true);
+  it('cancels disconnect without writes and keeps the dialog steady until the scoped disconnect completes', async () => {
+    const f = await fixture(true, true, true, { holdDisconnect: true });
     try {
       await f.page.getByRole('button', { name: 'Disconnect', exact: true }).click(); await f.page.getByRole('button', { name: 'Cancel', exact: true }).click(); expect(f.writes).toEqual([]);
       await f.page.getByRole('button', { name: 'Disconnect', exact: true }).click(); await f.page.getByRole('alertdialog').getByRole('button', { name: 'Disconnect', exact: true }).click();
+      const confirmation = f.page.getByRole('alertdialog');
+      await browserExpect(confirmation.getByRole('button', { name: 'Disconnecting…' })).toBeDisabled();
+      await browserExpect(confirmation.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+      expect(await f.page.evaluate(() => (window as any).saved)).toBeUndefined();
       await browserExpect.poll(() => f.writes.length).toBe(1); expect(f.writes[0]).toMatchObject({ method: 'DELETE', path: '/api/campaigns/fixture/ga4/instagram-spend' });
+      f.releaseDisconnect();
+      await browserExpect(confirmation).toBeHidden();
+      await browserExpect.poll(() => f.page.evaluate(() => (window as any).saved)).toBe(true);
     } finally { await f.close(); }
   });
 });

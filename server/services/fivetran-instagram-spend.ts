@@ -181,9 +181,21 @@ export async function deleteFivetranInstagram(scope: FivetranInstagramScope) {
   if (!scope.fivetranConnectionId) return;
   try {
     const remote = await getRemote(scope);
-    await api('/connections/' + identifier(remote.id), 'DELETE');
+    try {
+      // Removing an active connection can outlast the normal read deadline.
+      await api('/connections/' + identifier(remote.id), 'DELETE', undefined, 65_000);
+    } catch (error) {
+      if (error instanceof FivetranInstagramError && error.status === 404) return;
+      // The provider may have removed it even if the DELETE response was lost.
+      await getRemote(scope);
+      throw new FivetranInstagramError('Fivetran has not confirmed the disconnect yet. Please try Disconnect again.', 503);
+    }
   } catch (error) {
-    if (!(error instanceof FivetranInstagramError && error.status === 404)) throw error;
+    if (error instanceof FivetranInstagramError && error.status === 404) return;
+    if (error instanceof TypeError || (error instanceof DOMException && ['TimeoutError', 'AbortError'].includes(error.name))) {
+      throw new FivetranInstagramError('Fivetran has not confirmed the disconnect yet. Please try Disconnect again.', 503);
+    }
+    throw error;
   }
 }
 

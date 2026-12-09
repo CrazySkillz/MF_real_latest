@@ -54,6 +54,8 @@ export function InstagramSpendSetup({ campaignId, sourceId, initialMappingConfig
   const [pending, setPending] = useState<any>(null);
   const [accountId, setAccountId] = useState('');
   const [busy, setBusy] = useState(true);
+  const [disconnectOpen, setDisconnectOpen] = useState(false);
+  const [disconnecting, setDisconnecting] = useState(false);
   const [error, setError] = useState('');
   const [reportLink, setReportLink] = useState('');
   const [choosingMetaAccount, setChoosingMetaAccount] = useState(false);
@@ -213,9 +215,20 @@ export function InstagramSpendSetup({ campaignId, sourceId, initialMappingConfig
       <Button variant="outline" disabled={busy} onClick={connect}>{isEditing ? 'Reconnect/Change account' : 'Reconnect'}</Button>
     </div> : <div className="flex min-h-10 items-center gap-3 flex-wrap" style={hideConnectionControls ? { visibility: 'hidden' } : undefined}>
       {connected && <span>Connected: {status?.accountName || savedMapping?.adAccountName || status?.accountId}</span>}
-      {(connected || usesFivetran) && <AlertDialog><AlertDialogTrigger asChild><Button variant="outline" disabled={busy}>Disconnect</Button></AlertDialogTrigger>
+      {(connected || usesFivetran) && <AlertDialog open={disconnectOpen} onOpenChange={open => { if (!disconnecting) setDisconnectOpen(open); }}>
+        <AlertDialogTrigger asChild><Button variant="outline" disabled={busy}>Disconnect</Button></AlertDialogTrigger>
         <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Disconnect Instagram spend?</AlertDialogTitle><AlertDialogDescription>This removes this campaign’s Instagram spend source, imported spend rows and spend connection. Other sources are preserved.</AlertDialogDescription></AlertDialogHeader>
-          <AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction onClick={() => void run(async () => { await request(base, undefined, undefined, 'DELETE'); onSaved(); })}>Disconnect</AlertDialogAction></AlertDialogFooter>
+          <AlertDialogFooter><AlertDialogCancel disabled={disconnecting}>Cancel</AlertDialogCancel>
+            <AlertDialogAction disabled={disconnecting} onClick={event => {
+              event.preventDefault();
+              setDisconnecting(true);
+              void run(async () => {
+                const result = await request(base, undefined, undefined, 'DELETE');
+                if (result.success !== true) throw new Error('Instagram spend disconnect was not confirmed. Please try again.');
+                onSaved();
+              }).finally(() => { setDisconnecting(false); setDisconnectOpen(false); });
+            }}>{disconnecting ? 'Disconnecting…' : 'Disconnect'}</AlertDialogAction>
+          </AlertDialogFooter>
         </AlertDialogContent></AlertDialog>}
       {canStartFivetran && <Button variant={usesFivetran ? 'outline' : 'default'} disabled={busy}
         onClick={usesFivetran ? connectFivetran : () => setChoosingMetaAccount(true)}>{usesFivetran ? 'Reconnect Meta' : 'Connect Meta'}</Button>}
